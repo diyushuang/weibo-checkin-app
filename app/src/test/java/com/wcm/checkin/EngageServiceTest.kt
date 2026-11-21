@@ -23,6 +23,12 @@ class EngageServiceTest {
 
         override fun loadConfig(): EngageConfig = cfg
         override fun saveConfig(config: EngageConfig) { cfg = config }
+        // 预设包已经播过种：这些用例测的是执行链路，不该被首次启动的灌库逻辑影响
+        override fun presetSeeded(): Boolean = true
+        override fun seedPreset(
+            items: List<EngagePreset.Item>,
+            force: Boolean,
+        ): Map<TextKind, List<EngageText>> = TextKind.entries.associateWith { loadTexts(it) }
         override fun loadTexts(kind: TextKind): List<EngageText> = pools.getValue(kind).toList()
         override fun saveTexts(kind: TextKind, texts: List<EngageText>) {
             pools[kind] = texts.toMutableList()

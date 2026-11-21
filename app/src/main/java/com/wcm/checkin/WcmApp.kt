@@ -13,6 +13,9 @@ class WcmApp : Application(), Configuration.Provider {
 
     @Inject lateinit var workerFactory: HiltWorkerFactory
 
+    /** 内置预设文案的注入要用到存储；只在首次启动读一次 116KB 资产。 */
+    @Inject lateinit var engageStore: EngageStore
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
@@ -30,5 +33,12 @@ class WcmApp : Application(), Configuration.Provider {
         // 启动即把超话快照读进内存：ensureLoaded 会遍历 wcm_topics 的 prefs.all，
         // 留在首页 onViewCreated（主线程）里做就是一次同步磁盘 IO，冷启动会掉帧。
         AppScope.launch { TopicStore.warm(this@WcmApp) }
+        // 内置预设文案：先判标记（读一个布尔），没注入过才去解析 116KB 资产。
+        // 不做成「进文案页才注入」——用户可能先看预览、先建任务，那时文案库空着会误判成「没素材」。
+        AppScope.launch {
+            if (!engageStore.presetSeeded()) {
+                engageStore.seedPreset(PresetLibrary.items(this@WcmApp), force = false)
+            }
+        }
     }
 }

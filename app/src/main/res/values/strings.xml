@@ -604,9 +604,36 @@
     <string name="engage_texts_body">文案正文</string>
     <string name="engage_texts_save">保存</string>
     <string name="engage_texts_paste_here">粘贴文案</string>
-    <string name="engage_texts_fill_from_post">从发帖库补齐</string>
-    <string name="engage_texts_fill_from_post_hint">把发帖库里不超过 %1$d 字的文案复制进来（自动跳过已有的）</string>
-    <string name="engage_texts_fill_do">补齐</string>
+    <string name="engage_texts_import_cross">从其他库导入</string>
+    <string name="engage_texts_import_cross_hint">不超过 %1$d 字的文案才能导进来；已有的自动跳过，不会重复。</string>
+    <string name="engage_texts_import_from_fmt">从%1$s库导入</string>
+    <string name="engage_texts_import_cross_do">导入</string>
+    <string name="engage_texts_blank_title">空白转发（不带附言）</string>
+    <string name="engage_texts_blank_hint">加一条空白条目，取到它时直接转发、不写任何附言。它和其他文案放在同一套库里，顺序 / 随机都能轮到。</string>
+    <string name="engage_texts_blank_add">添加空白条目</string>
+    <string name="engage_texts_blank_remove">移除空白条目</string>
+    <string name="engage_texts_blank_state_on">库里已有空白条目</string>
+    <string name="engage_texts_blank_state_off">库里还没有空白条目</string>
+    <string name="engage_texts_blank_item">空白 · 取到即执行空转发</string>
+    <string name="engage_texts_blank_off_note">「带文案转发」已关闭：所有转发都不带附言，空白条目暂时用不上。</string>
+
+    <!-- ===== 0.16.0 内置预设包 / 分类筛选 / 编辑 ===== -->
+    <string name="engage_texts_preset_title">内置预设文案</string>
+    <string name="engage_texts_preset_hint">随应用自带的一批控评文案，已按类型分到三套库（评论 %1$d · 发帖 %2$d · 转发 %3$d）。导入时自动跳过库里已有的，可以随时再导。</string>
+    <string name="engage_texts_preset_do">导入本库预设（%1$d 条）</string>
+    <string name="engage_texts_filter_title">按分类筛选</string>
+    <string name="engage_texts_filter_all">全部</string>
+    <string name="engage_texts_filter_none">这个分类下还没有文案</string>
+    <string name="engage_texts_show_deleted">显示已停用（%1$d）</string>
+    <string name="engage_texts_hide_deleted">收起已停用</string>
+    <string name="engage_texts_edit">编辑</string>
+    <string name="engage_texts_edit_title">编辑文案</string>
+    <string name="engage_texts_edit_category">分类（可留空）</string>
+    <string name="engage_texts_edit_project">项目（可留空）</string>
+    <string name="engage_texts_edit_cancel">取消</string>
+    <string name="engage_texts_edit_save">保存</string>
+    <string name="engage_texts_restore">恢复</string>
+    <string name="engage_texts_add_category">分类（可留空，例如「商务代言」）</string>
 
     <string name="engage_tasks_title">子任务</string>
     <string name="engage_task_detail">详情</string>

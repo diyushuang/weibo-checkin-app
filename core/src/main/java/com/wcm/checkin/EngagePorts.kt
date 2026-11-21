@@ -36,6 +36,21 @@ interface EngageConfigPort {
      */
     fun mutateTexts(kind: TextKind, transform: (List<EngageText>) -> List<EngageText>): List<EngageText>
 
+    /** 内置预设包是否已注入过。只读一个布尔标记，启动期判它比解析整个资产便宜得多。 */
+    fun presetSeeded(): Boolean
+
+    /**
+     * 把内置预设文案注入三套库，返回落盘后的整库。
+     *
+     * [force] = false 且已注入过：直接返回当前库，不写盘（启动期每次都会走这条路）；
+     * [force] = true：仍然按 digest 与现有库（**含已停用条目**）去重后追加——
+     * 「重新导入」只补回缺失的那些，不会把用户主动删掉的预设重新灌回来。
+     *
+     * 实现必须保证「读三库 → 规划 → 追加 → 写标记」在同一把锁内完成，
+     * 否则并发两次注入会按同一个 digest 集合各算一遍，得到两批副本。
+     */
+    fun seedPreset(items: List<EngagePreset.Item>, force: Boolean): Map<TextKind, List<EngageText>>
+
     /** 清空配置与三套文案库（危险操作，界面必须二次确认）。 */
     fun clearAll()
 }

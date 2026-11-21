@@ -298,4 +298,65 @@ class EngageTextPoolTest {
         assertEquals(first.comment, second.comment)
         assertTrue(first.comment.none { it.id.endsWith("~c~c") })
     }
+
+    // ---------- 空白条目（空转发） ----------
+
+    @Test
+    fun `只有转发库能造空白条目`() {
+        val blank = EngageTextPool.blankEntry("b1", TextKind.REPOST, 100L)
+        assertNotNull(blank)
+        assertEquals("", blank!!.body)
+        assertTrue(blank.blank)
+        assertEquals(TextKind.REPOST, blank.kind)
+
+        // 评论与发帖正文为空会被平台拒绝，不能入库
+        assertNull(EngageTextPool.blankEntry("b2", TextKind.COMMENT, 100L))
+        assertNull(EngageTextPool.blankEntry("b3", TextKind.POST, 100L))
+    }
+
+    @Test
+    fun `空白条目只算一条`() {
+        val blank = EngageTextPool.blankEntry("b1", TextKind.REPOST, 100L)!!
+        assertTrue(EngageTextPool.hasBlank(listOf(blank)))
+        // 软删之后视为「没有」，用户可以再添加
+        assertFalse(EngageTextPool.hasBlank(listOf(blank.copy(deleted = true))))
+        // 普通文案不算空白
+        assertFalse(EngageTextPool.hasBlank(listOf(text("r").copy(kind = TextKind.REPOST))))
+    }
+
+    @Test
+    fun `空白条目能被顺序取用轮到`() {
+        val pool = listOf(
+            text("r1").copy(kind = TextKind.REPOST, lastUsedAt = 100),
+            EngageTextPool.blankEntry("blank", TextKind.REPOST, 0L)!!,
+        )
+        // lastUsedAt=0 是最久未用，顺序模式下先轮到空白条目——「空转发」确实会真的执行
+        val picked = EngageTextPool.ordered(pool, emptySet(), TextPickMode.SEQUENTIAL, offset = 0)
+        assertEquals("blank", picked.first().id)
+        assertEquals(2, EngageTextPool.availableCount(pool))
+    }
+
+    // ---------- 跨库导入 ----------
+
+    @Test
+    fun `跨库导入按目标库上限筛选`() {
+        val source = listOf(
+            text("a").copy(body = "短句"),
+            text("b").copy(body = "字".repeat(200)),
+            text("gone").copy(body = "已删除", deleted = true),
+        )
+        val toComment = EngageTextPool.importCandidates(source, TextKind.COMMENT)
+        assertEquals(listOf("a"), toComment.map { it.id })
+        // 退出机制：目标上限放大时，200 字那条才允许进（比如导进发帖库）
+        val toPost = EngageTextPool.importCandidates(source, TextKind.POST, maxLen = 1000)
+        assertEquals(listOf("a", "b"), toPost.map { it.id })
+    }
+
+    @Test
+    fun `空白条目不会被导进评论库`() {
+        val source = listOf(EngageTextPool.blankEntry("blank", TextKind.REPOST, 0L)!!)
+        assertTrue(EngageTextPool.importCandidates(source, TextKind.COMMENT).isEmpty())
+        // 转发库之间本就不会互导，这里只确认规则本身允许转发链路带上空白
+        assertEquals(1, EngageTextPool.importCandidates(source, TextKind.REPOST).size)
+    }
 }

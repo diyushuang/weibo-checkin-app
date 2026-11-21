@@ -21,6 +21,17 @@ class EngageStore(context: Context) : EngageConfigPort, EngageRunPort {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /**
+     * 三套文案库单独一个 prefs 文件。
+     *
+     * 0.16.0 起单库上限提到 [MAX_TEXTS]（2000）条，单库 JSON 最大可到 2MB。SharedPreferences
+     * 的 `apply()` 是**整份文件重写**，而同一个文件里还有当日计数与发帖台账——执行一轮
+     * 每个动作要预占 + 提交两次写入，若文案还留在 `wcm_engage` 里，每写一次计数都要把
+     * 几 MB 文案顺带刷一遍磁盘。分开之后计数写入只碰几百字节，文案只在真正增删改时落盘。
+     */
+    private val textPrefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_TEXTS, Context.MODE_PRIVATE)
+
     // ---------- 配置与文案 ----------
 
     override fun loadConfig(): EngageConfig =
@@ -32,7 +43,7 @@ class EngageStore(context: Context) : EngageConfigPort, EngageRunPort {
 
     override fun loadTexts(kind: TextKind): List<EngageText> = synchronized(LOCK) {
         ensureTextsMigrated()
-        EngageCodec.textsFromJson(prefs.getString(keyTexts(kind), null))
+        EngageCodec.textsFromJson(textPrefs.getString(keyTexts(kind), null))
     }
 
     override fun saveTexts(kind: TextKind, texts: List<EngageText>) = synchronized(LOCK) {
@@ -48,7 +59,7 @@ class EngageStore(context: Context) : EngageConfigPort, EngageRunPort {
     private fun writeTexts(kind: TextKind, texts: List<EngageText>) {
         val sameKind = texts.filter { it.kind == kind }
         val capped = if (sameKind.size <= MAX_TEXTS) sameKind else sameKind.takeLast(MAX_TEXTS)
-        prefs.edit().putString(keyTexts(kind), EngageCodec.textsToJson(capped)).apply()
+        textPrefs.edit().putString(keyTexts(kind), EngageCodec.textsToJson(capped)).apply()
     }
 
     override fun appendTexts(kind: TextKind, newTexts: List<EngageText>): List<EngageText> =
@@ -83,26 +94,84 @@ class EngageStore(context: Context) : EngageConfigPort, EngageRunPort {
         next
     }
 
+    // ---------- 内置预设 ----------
+
+    override fun presetSeeded(): Boolean = prefs.getBoolean(KEY_PRESET_SEEDED, false)
+
     /**
-     * 老单池（`texts_v1`）→ 三套库的一次性拆分。
+     * 预设注入。
      *
-     * 幂等靠三件事：① [KEY_TEXTS_SPLIT] 标记；② 发帖键已存在就只补标记（标记丢了的兜底）；
-     * ③ 整批写用 `commit()`，标记与新键同批落盘——中途被杀时「标记也没落」，下次整体重做。
-     * 派生 id 是固定后缀（`~c` / `~r`），所以最坏情况是重复覆盖同样内容，不会长出 `~c~c`。
+     * 整段在同一把锁内：`loadTexts` 取三库 → [EngagePreset.toTexts] 按 digest 规划 →
+     * 逐库 append。中间若被插入一次并发注入，两批会按同一份 digest 集合各算一遍，
+     * 结果是每条预设各存两份——所以不能把这几步拆到锁外。
+     *
+     * 顺序上**先写数据、后写标记**：中途被杀最坏是「已导入但没标记」，下次进来再跑一遍，
+     * 此时 digest 已在库里，一条也不会重复。
+     */
+    override fun seedPreset(
+        items: List<EngagePreset.Item>,
+        force: Boolean,
+    ): Map<TextKind, List<EngageText>> = synchronized(LOCK) {
+        val current = TextKind.entries.associateWith { loadTexts(it) }
+        if (!force && prefs.getBoolean(KEY_PRESET_SEEDED, false)) return@synchronized current
+        if (items.isEmpty()) return@synchronized current
+
+        val planned = EngagePreset.toTexts(items, System.currentTimeMillis(), current)
+        val merged = current.toMutableMap()
+        planned.forEach { (kind, fresh) ->
+            if (fresh.isNotEmpty()) merged[kind] = appendTexts(kind, fresh)
+        }
+        prefs.edit().putBoolean(KEY_PRESET_SEEDED, true).apply()
+        merged
+    }
+
+    /**
+     * 文案库的两级一次性迁移，一遍做完。
+     *
+     * ① 0.13.x 的单池（`texts_v1`）→ 三套库（0.14.0 起就有的拆分，逻辑不动）；
+     * ② 0.15.x 及以前三套库存在 `wcm_engage` 里 → 0.16.0 起搬到独立的 `wcm_engage_texts`。
+     *
+     * 幂等靠三件事：① [KEY_TEXTS_SPLIT] 标记（现在落在新文件里）；② 新文件已有发帖库就只补标记
+     * （标记丢了的兜底）；③ 整批写用 `commit()`，标记与数据同批落盘——中途被杀时「标记也没落」，
+     * 下次整体重做。派生 id 是固定后缀（`~c` / `~r`），最坏情况是重复覆盖同样内容，不会长出 `~c~c`。
+     *
+     * 顺序上**先写新文件、再删老键**：最坏是「两边都有」（下次按标记跳过），绝不会「两边都没有」。
+     * 老键不保留回滚余量——上限提到 2000 条后单库可达 2MB，留在 `wcm_engage` 里会让每次
+     * 计数写入都拖着这份体积走，这正是要拆文件的原因。
      */
     private fun ensureTextsMigrated() { // 调用方已持 LOCK
-        if (prefs.getBoolean(KEY_TEXTS_SPLIT, false)) return
-        if (prefs.contains(keyTexts(TextKind.POST))) {
-            prefs.edit().putBoolean(KEY_TEXTS_SPLIT, true).commit()
-            return
+        if (textPrefs.getBoolean(KEY_TEXTS_SPLIT, false)) return
+
+        val incoming: Map<TextKind, String> = when {
+            // 新文件已经有库：只补标记，不重复搬
+            textPrefs.contains(keyTexts(TextKind.POST)) -> emptyMap()
+            // 老文件里已经是三套库（0.14/0.15 写的）：原样搬过去
+            prefs.contains(keyTexts(TextKind.POST)) -> TextKind.entries
+                .mapNotNull { kind -> prefs.getString(keyTexts(kind), null)?.let { kind to it } }
+                .toMap()
+            // 更老的单池：先拆成三套再搬
+            else -> {
+                val split = EngageTextPool.splitLegacy(
+                    EngageCodec.textsFromJson(prefs.getString(KEY_TEXTS_LEGACY, null)),
+                )
+                mapOf(
+                    TextKind.POST to EngageCodec.textsToJson(split.post),
+                    TextKind.COMMENT to EngageCodec.textsToJson(split.comment),
+                    TextKind.REPOST to EngageCodec.textsToJson(split.repost),
+                )
+            }
         }
-        val legacy = EngageCodec.textsFromJson(prefs.getString(KEY_TEXTS_LEGACY, null))
-        val split = EngageTextPool.splitLegacy(legacy)
+
+        val editor = textPrefs.edit()
+        incoming.forEach { (kind, json) -> editor.putString(keyTexts(kind), json) }
+        val written = editor.putBoolean(KEY_TEXTS_SPLIT, true).commit()
+        if (!written) return // 落盘失败：老键原样留着，下次重试
+
         prefs.edit()
-            .putString(keyTexts(TextKind.POST), EngageCodec.textsToJson(split.post))
-            .putString(keyTexts(TextKind.COMMENT), EngageCodec.textsToJson(split.comment))
-            .putString(keyTexts(TextKind.REPOST), EngageCodec.textsToJson(split.repost))
-            .putBoolean(KEY_TEXTS_SPLIT, true)
+            .remove(keyTexts(TextKind.POST))
+            .remove(keyTexts(TextKind.COMMENT))
+            .remove(keyTexts(TextKind.REPOST))
+            .remove(KEY_TEXTS_LEGACY)
             .commit()
     }
 
@@ -277,6 +346,9 @@ class EngageStore(context: Context) : EngageConfigPort, EngageRunPort {
     }
 
     override fun clearAll() {
+        // 文案在新文件里：两个文件都要清，否则「清除任务数据」后文案会原地复活。
+        // 连拆分标记一起清掉，下次读取会重新走一遍迁移（此时源数据已空，结果是三套空库）。
+        textPrefs.edit().clear().commit()
         prefs.edit()
             .remove(KEY_CFG)
             .remove(keyTexts(TextKind.POST))
@@ -284,6 +356,7 @@ class EngageStore(context: Context) : EngageConfigPort, EngageRunPort {
             .remove(keyTexts(TextKind.REPOST))
             .remove(KEY_TEXTS_LEGACY)
             .remove(KEY_TEXTS_SPLIT)
+            .remove(KEY_PRESET_SEEDED)
             .apply()
     }
 
@@ -315,8 +388,16 @@ class EngageStore(context: Context) : EngageConfigPort, EngageRunPort {
     private fun slotKey(action: EngageAction, seq: Int) = "${action.name}#$seq"
 
     companion object {
-        /** 独立文件，绝不写进 `wcm`（架构不变量 3）。 */
+        /** 独立文件，绝不写进 `wcm`（架构不变量 3）。配置 / 计数 / 台账 / 运行记录在这里。 */
         const val PREFS = "wcm_engage"
+
+        /**
+         * 三套文案库的独立文件（0.16.0 起）。
+         *
+         * 与 [PREFS] 分开的理由见 [textPrefs]：文案体积大、写得少；
+         * 计数与台账体积小、写得多。混在一个文件里每次计数都要连带重写整份文案。
+         */
+        const val PREFS_TEXTS = "wcm_engage_texts"
 
         const val KEY_CFG = "cfg_v1"
 
@@ -333,8 +414,19 @@ class EngageStore(context: Context) : EngageConfigPort, EngageRunPort {
         const val POST_PREFIX = "post_v1_"
         const val RUN_PREFIX = "run_v1_"
 
-        /** 每套库的条数上限（不是三库合计）。 */
-        const val MAX_TEXTS = 500
+        /** 内置预设包的注入标记。清数据时一并清掉，下次进文案页可重新导入。 */
+        const val KEY_PRESET_SEEDED = "preset_seeded_v1"
+
+        /**
+         * 每套库的条数上限（不是三库合计）。
+         *
+         * 0.16.0 从 500 提到 2000：内置预设一次就占掉评论 280 条 / 发帖 97 条 / 转发 19 条，
+         * 500 条只够再导一批素材。上限抬高后单库 JSON 最大约 2MB（发帖库正文可达 1000 字），
+         * 因此文案必须搬出 `wcm_engage`（见 [PREFS_TEXTS]），否则计数写入会拖着它走。
+         *
+         * 超过上限时的丢弃顺序见 [appendTexts]：**本次新增优先保住**。
+         */
+        const val MAX_TEXTS = 2000
         const val MAX_POSTS_PER_DAY = 50
         const val KEEP_RUNS = 20
         const val KEEP_COUNTER_DAYS = 30L

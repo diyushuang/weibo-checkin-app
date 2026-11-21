@@ -91,6 +91,9 @@ class EngageViewModel @Inject constructor(
                 accountPort.load(appContext).map { EngageAccountOption(it.uid, it.name.ifEmpty { it.uid }) }
             }
             val texts = loadTextLibraries()
+            // 预设包是随 APK 发布的静态资产，条数不会变；PresetLibrary 内部已缓存，
+            // 除首次外这里只是一次内存读取。
+            val presetCounts = io { EngagePreset.counts(PresetLibrary.items(appContext)) }
             val today = EngageSchedule.dayKey(System.currentTimeMillis())
             val counter = if (cfg.accountUid.isNotEmpty()) {
                 io { runPort.loadCounter(cfg.accountUid, today) }
@@ -111,6 +114,7 @@ class EngageViewModel @Inject constructor(
                     config = cfg,
                     accounts = accounts,
                     texts = texts,
+                    presetCounts = presetCounts,
                     today = today,
                     counter = counter,
                     posts = posts,
@@ -407,7 +411,7 @@ class EngageViewModel @Inject constructor(
         return if (skipped > 0) "${parsed.summary}（其中 $skipped 条与现有文案重复）" else parsed.summary
     }
 
-    fun addText(kind: TextKind, body: String) {
+    fun addText(kind: TextKind, body: String, category: String = "") {
         val normalized = EngageTextPool.normalize(body)
         val bad = EngageTextPool.validate(normalized, maxLenOf(kind))
         if (bad != null) {
@@ -426,6 +430,7 @@ class EngageViewModel @Inject constructor(
             kind = kind,
             createdAt = now,
             source = TextSource.MANUAL,
+            category = category.trim(),
         )
         viewModelScope.launch {
             val merged = io { configPort.appendTexts(kind, listOf(item)) }
@@ -435,20 +440,59 @@ class EngageViewModel @Inject constructor(
     }
 
     /**
-     * 从发帖库挑出「≤140 字」的文案补进评论 / 转发库。
+     * 往库里加一条空白条目（只在转发库有意义）：取到它时执行**空转发**。
      *
-     * 老池拆分时就按这个规则筛过，但用户可能一直在发帖库里加短文案；
-     * 没有这个入口，评论库空着只能一条条手工重录。
+     * 与全局开关 [EngageConfig.repostTextEnabled] 的分工：那个开关是「整轮都不带文案」，
+     * 这条是「这条转发不带文案」——两者可以共存，开关打开时空白条目才轮得到。
+     * 同一套库只保留一条：不管点几次，空转发的内容都是同一件事。
      */
-    fun importFromPostLibrary(kind: TextKind): String {
-        if (kind == TextKind.POST) return "发帖库不需要补齐"
-        val source = _state.value.textsOf(TextKind.POST)
-            .filter { !it.deleted && it.body.length <= EngageTextPool.COMMENT_LIMIT }
-        if (source.isEmpty()) return "发帖库里没有 ≤${EngageTextPool.COMMENT_LIMIT} 字的文案"
+    fun addBlankText(kind: TextKind): String {
+        if (kind != TextKind.REPOST) return "${kind.label}不能为空"
+        val pool = _state.value.textsOf(kind)
+        if (EngageTextPool.hasBlank(pool)) return "已有空白条目"
+        val now = System.currentTimeMillis()
+        val item = EngageTextPool.blankEntry("t${now}_${kind.key}_blank", kind, now)
+            ?: return "${kind.label}不能为空"
+        viewModelScope.launch {
+            val merged = io { configPort.appendTexts(kind, listOf(item)) }
+            applyTexts(kind, merged)
+        }
+        return "已添加空白条目"
+    }
+
+    /** 软删该库的空白条目（可再添加）。 */
+    fun removeBlankText(kind: TextKind) {
+        viewModelScope.launch {
+            val updated = io {
+                configPort.mutateTexts(kind) { pool ->
+                    pool.map { if (it.blank) it.copy(deleted = true) else it }
+                }
+            }
+            applyTexts(kind, updated)
+        }
+    }
+
+    /**
+     * 从一个库往另一个库导入文案。
+     *
+     * 0.14.0 的「从发帖库补齐」只覆盖了「发帖 → 评论 / 转发」，但评论与转发本质是
+     * 同一批短句（都是 140 字硬限、语气也通用），用户维护了两份完全重复的库。
+     * 现在三个库两两可导，[source] 与 [kind] 不同才会执行。
+     */
+    fun importFromLibrary(source: TextKind, kind: TextKind): String {
+        if (source == kind) return "同一个库不需要导入"
+        val candidates = EngageTextPool.importCandidates(
+            source = _state.value.textsOf(source),
+            target = kind,
+            maxLen = maxLenOf(kind),
+        )
+        if (candidates.isEmpty()) {
+            return "${source.label}库里没有不超过 ${maxLenOf(kind)} 字的文案"
+        }
 
         val existing = _state.value.textsOf(kind).map { it.digest }.toSet()
         val now = System.currentTimeMillis()
-        val fresh = source
+        val fresh = candidates
             .filter { it.digest !in existing }
             .distinctBy { it.digest }
             .map {
@@ -458,15 +502,16 @@ class EngageViewModel @Inject constructor(
                     kind = kind,
                     createdAt = now,
                     source = TextSource.IMPORT,
+                    blank = it.blank,
                 )
             }
-        if (fresh.isEmpty()) return "没有可补的文案（这些文案已在${kind.label}库里）"
+        if (fresh.isEmpty()) return "没有可导入的文案（这些文案已在${kind.label}库里）"
 
         viewModelScope.launch {
             val merged = io { configPort.appendTexts(kind, fresh) }
             applyTexts(kind, merged)
         }
-        return "已补入 ${fresh.size} 条"
+        return "已从${source.label}库导入 ${fresh.size} 条"
     }
 
     /** 把某一套库的最新内容写回状态，并重算预览（预览只依赖发帖库）。 */
@@ -483,13 +528,74 @@ class EngageViewModel @Inject constructor(
         }
     }
 
+    /**
+     * 从内置预设包往本库导入文案。
+     *
+     * 只导 [kind] 这一类：用户在评论库页面点按钮，不该顺手把发帖库也灌满——
+     * 三个库的用途与上限都不同，一次只动一个库才看得清「我到底导进了什么」。
+     *
+     * 去重交给 [EngagePreset.toTexts]（按 digest，已停用的也算已有），所以重复点
+     * 只会得到「已经全在库里」，不会长副本；用户删掉的预设也不会被灌回来。
+     */
+    fun importPreset(kind: TextKind): String {
+        val items = PresetLibrary.items(appContext).filter { EngagePreset.kindOf(it) == kind }
+        if (items.isEmpty()) return "内置预设里没有${kind.label}文案"
+        val current = _state.value.textsOf(kind)
+        val planned = EngagePreset
+            .toTexts(items, System.currentTimeMillis(), mapOf(kind to current))
+            .getValue(kind)
+        if (planned.isEmpty()) return "内置预设已全部在${kind.label}库里"
+
+        viewModelScope.launch {
+            val merged = io { configPort.appendTexts(kind, planned) }
+            applyTexts(kind, merged)
+        }
+        // 结果只走返回值：界面已经会弹这句话，再写 state.message 会被本页的
+        // LaunchedEffect 二次消费，同一句话连弹两个 Toast。
+        return "已导入 ${planned.size} 条"
+    }
+
+    /**
+     * 编辑一条文案。返回空串表示已保存，非空串是拦下的原因（界面直接显示）。
+     *
+     * 先在锁外算一次是为了**立刻**把错误反馈给对话框（不用等一次磁盘往返）；
+     * 真正落盘时在锁内再算一次——期间执行侧可能已写回使用统计，
+     * 拿锁外那份快照整库覆盖会把它冲掉。
+     */
+    fun updateText(kind: TextKind, id: String, body: String, category: String, project: String): String {
+        val maxLen = maxLenOf(kind)
+        val check = EngageTextPool.applyEdit(_state.value.textsOf(kind), id, body, category, project, maxLen)
+        if (check.error.isNotEmpty()) return check.error
+
+        viewModelScope.launch {
+            val updated = io {
+                configPort.mutateTexts(kind) { pool ->
+                    val again = EngageTextPool.applyEdit(pool, id, body, category, project, maxLen)
+                    if (again.error.isNotEmpty()) pool else again.texts
+                }
+            }
+            applyTexts(kind, updated)
+            _state.update { it.copy(message = "已保存") }
+        }
+        return ""
+    }
+
+    /** 恢复一条被停用的文案（软删的反向操作）。 */
+    fun restoreText(kind: TextKind, id: String) {
+        viewModelScope.launch {
+            val updated = io {
+                configPort.mutateTexts(kind) { pool -> EngageTextPool.setDeleted(pool, id, false) }
+            }
+            applyTexts(kind, updated)
+            _state.update { it.copy(message = "已恢复") }
+        }
+    }
+
     fun deleteText(kind: TextKind, id: String) {
         viewModelScope.launch {
             // 走 mutateTexts：软删发生在锁内，不会与执行侧写使用统计互相覆盖
             val updated = io {
-                configPort.mutateTexts(kind) { pool ->
-                    pool.map { if (it.id == id) it.copy(deleted = true) else it }
-                }
+                configPort.mutateTexts(kind) { pool -> EngageTextPool.setDeleted(pool, id, true) }
             }
             applyTexts(kind, updated)
         }

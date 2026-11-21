@@ -305,4 +305,148 @@ object EngageTextPool {
 
     /** 池内可用条数（软删不计）。 */
     fun availableCount(pool: List<EngageText>): Int = pool.count { !it.deleted }
+
+    // ---------- 空白条目（空转发） ----------
+
+    /**
+     * 库里是否已经有一条可用的空白条目。
+     *
+     * 空白条目的「正文」都是空串，[digest] 因此也全都相同——不去重的话，用户连点几次
+     * 「添加空白」就会得到一堆一模一样、只会把顺序轮转拉长的条目。
+     */
+    fun hasBlank(pool: List<EngageText>): Boolean = pool.any { it.blank && !it.deleted }
+
+    /**
+     * 构造一条空白条目（取到它时执行空转发）。
+     *
+     * 只有 [TextKind.REPOST] 能构造：评论与发帖的正文为空会被平台直接拒绝，
+     * 放进库里只会变成「有库存却永远发不出去」。返回 null 表示该库不支持。
+     */
+    fun blankEntry(id: String, kind: TextKind, now: Long): EngageText? = when (kind) {
+        TextKind.REPOST -> EngageText(
+            id = id,
+            body = "",
+            kind = kind,
+            createdAt = now,
+            source = TextSource.MANUAL,
+            blank = true,
+        )
+        else -> null
+    }
+
+    // ---------- 跨库导入 ----------
+
+    /**
+     * 跨库导入的候选：从 [source] 里挑出能放进 [target] 库的条目。
+     *
+     * 规则只有两条：
+     * 1. 软删的不导；
+     * 2. 正文长度必须 ≤ [maxLen]（超出目标库上限的条目导过去也发不出去，属于假库存）。
+     *    空白条目只有转发库收——评论库里放一条空的，发送前校验必然判「正文为空」。
+     *
+     * 去重（按 digest）不在这里做：调用方要区分「筛掉了」与「已经有了」，两处口径不同。
+     */
+    fun importCandidates(
+        source: List<EngageText>,
+        target: TextKind,
+        maxLen: Int = COMMENT_LIMIT,
+    ): List<EngageText> = source.filter { text ->
+        if (text.deleted) return@filter false
+        if (text.blank) return@filter target == TextKind.REPOST && text.kind == TextKind.REPOST
+        text.body.length <= maxLen
+    }
+
+    // ---------- 分类 ----------
+
+    /** 空分类在界面上的名字。统一成一个常量，免得列表 chip 与卡片副标题各写一份。 */
+    const val CATEGORY_NONE = "未分类"
+
+    /** 把空串分类归一成 [CATEGORY_NONE]；其余原样返回（已 trim）。 */
+    fun displayCategory(raw: String): String = raw.trim().ifEmpty { CATEGORY_NONE }
+
+    /**
+     * 某个库里出现过的分类，按「条数从多到少、同数按名称」排，「未分类」永远排最后。
+     *
+     * 只统计未停用的条目：用户停用了某个项目的全部文案后，那个分类的 chip 不该还留着，
+     * 点进去空空如也。
+     */
+    fun categoriesOf(pool: List<EngageText>): List<String> {
+        val counts = HashMap<String, Int>()
+        pool.forEach { text ->
+            if (text.deleted) return@forEach
+            val key = displayCategory(text.category)
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+        return counts.entries
+            .sortedWith(compareBy({ it.key == CATEGORY_NONE }, { -it.value }, { it.key }))
+            .map { it.key }
+    }
+
+    /** 按分类筛选。[category] 为空串表示「全部」，不筛。 */
+    fun filterByCategory(pool: List<EngageText>, category: String): List<EngageText> =
+        if (category.isEmpty()) pool else pool.filter { displayCategory(it.category) == category }
+
+    // ---------- 编辑 / 恢复 ----------
+
+    /** 编辑结果。[error] 非空表示这次没改动，[texts] 是原样返回的池子。 */
+    data class EditResult(val texts: List<EngageText>, val error: String = "")
+
+    /**
+     * 改一条文案的正文与分类。
+     *
+     * 校验顺序与 [validate] 一致（先非空、再长度），最后查去重——这样用户拿到的是
+     * 「该改哪个问题」里最靠前的那条，而不是改完长度才被告知与别人重复。
+     *
+     * 空白条目（空转发）允许正文留空：它是「这条不写附言」的显式表达，清空正文
+     * 等于把它还原成空白条目。**只有转发库允许**——评论、发帖正文为空会被平台拒绝。
+     *
+     * 正文变了必须重算 [EngageText.digest]：去重、`ordered` 的稳定排序都读它，
+     * 沿用旧值会让「改过正文的条目」和「原文」在去重时被判成同一条。
+     */
+    fun applyEdit(
+        pool: List<EngageText>,
+        id: String,
+        body: String,
+        category: String,
+        project: String,
+        maxLen: Int,
+    ): EditResult {
+        val index = pool.indexOfFirst { it.id == id }
+        if (index < 0) return EditResult(pool, "找不到这条文案")
+        val target = pool[index]
+
+        val normalized = normalize(body)
+        val blank = normalized.isEmpty()
+        if (blank && !(target.blank && target.kind == TextKind.REPOST)) {
+            return EditResult(pool, "正文不能为空")
+        }
+        if (!blank && normalized.length > maxLen) {
+            return EditResult(pool, "正文 ${normalized.length} 字，超过上限 $maxLen")
+        }
+        val digest = digest(normalized)
+        // 已停用的条目不算「已存在」：它可能一直不会被恢复，挡着不让改没有道理
+        if (pool.any { it.id != id && !it.deleted && it.digest == digest }) {
+            return EditResult(pool, "已有相同文案")
+        }
+
+        val updated = target.copy(
+            body = normalized,
+            category = category.trim(),
+            project = project.trim(),
+            blank = blank,
+            digest = digest,
+        )
+        val next = pool.toMutableList()
+        next[index] = updated
+        return EditResult(next)
+    }
+
+    /**
+     * 停用 / 恢复一条文案。
+     *
+     * 软删而不是真删：使用统计与「当时用的是哪条」的追溯都挂在条目上，
+     * 真删会让历史台账里的 `textId` 变成悬空引用。恢复是软删的反向操作。
+     */
+    fun setDeleted(pool: List<EngageText>, id: String, deleted: Boolean): List<EngageText> =
+        pool.map { if (it.id == id) it.copy(deleted = deleted) else it }
 }

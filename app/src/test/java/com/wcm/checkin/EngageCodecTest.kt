@@ -237,6 +237,27 @@ class EngageCodecTest {
     }
 
     @Test
+    fun `空白转发条目往返不丢`() {
+        // 空白条目正文是空串。历史上这里按「空正文=坏数据」丢弃，
+        // 导致重启后用户加的空白转发条目静默消失——这条用例就是钉这个。
+        val list = listOf(
+            EngageText(id = "r-blank", body = "", kind = TextKind.REPOST, blank = true),
+            EngageText(id = "r", body = "带附言", kind = TextKind.REPOST),
+        )
+        val back = EngageCodec.textsFromJson(EngageCodec.textsToJson(list))
+        assertEquals(listOf("r-blank", "r"), back.map { it.id })
+        assertTrue(back[0].blank)
+        assertEquals("", back[0].body)
+        assertFalse(back[1].blank)
+    }
+
+    @Test
+    fun `没有空白标记的空正文仍然被当坏数据跳过`() {
+        val back = EngageCodec.textsFromJson("""[{"i":"1","b":""},{"i":"2","b":"正常"}]""")
+        assertEquals(listOf("2"), back.map { it.id })
+    }
+
+    @Test
     fun `缺失 digest 会按正文重算`() {
         val raw = """[{"i":"1","b":"补算指纹"}]"""
         val back = EngageCodec.textsFromJson(raw)

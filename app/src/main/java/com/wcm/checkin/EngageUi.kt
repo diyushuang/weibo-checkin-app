@@ -28,6 +28,13 @@ data class EngageUiState(
      * 默认值就把三个 key 建全，界面取值不必再判 null；[refresh] 之后同样是全集。
      */
     val texts: Map<TextKind, List<EngageText>> = TextKind.entries.associateWith { emptyList() },
+    /**
+     * 内置预设包的分流条数（发帖 / 评论 / 转发各多少）。
+     *
+     * 与 [texts] 无关、运行期不变：它回答的是「这个包本来有多少条」，而不是「已经导入了多少」。
+     * 空 map 表示资产缺失或解析失败，界面据此隐藏预设卡片。
+     */
+    val presetCounts: Map<TextKind, Int> = emptyMap(),
     /** 当天 dayKey（`yyyy-MM-dd`），与 [counter] 同一口径。 */
     val today: String = "",
     /** 当日计数：各动作已成功次数与未收敛的预占。 */

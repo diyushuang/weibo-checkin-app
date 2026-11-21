@@ -490,6 +490,30 @@ data class EngageText(
     val lastUsedDay: String = "",
     val deleted: Boolean = false,
     val source: TextSource = TextSource.MANUAL,
+    /**
+     * 空白条目：正文为空，取到它时执行**空转发**（`comment` 留空）。
+     *
+     * 为什么要有这种东西：全局开关 [EngageConfig.repostTextEnabled] 只能「全带文案」或
+     * 「全不带」，而用户常常想混合——几条带附言、其余直接转。空白条目让「不写附言」
+     * 变成库里可选的一项，顺序/随机两种取用方式都能轮到它。
+     *
+     * 只有 [TextKind.REPOST] 允许为空：评论、发帖正文为空都会被平台拒绝，
+     * 那种条目属于「看着有货、其实发不出去」的假库存。
+     */
+    val blank: Boolean = false,
+    /**
+     * 分类（商务代言 / 影视作品 / 杂志与时尚 / 晚会活动与综艺 / 日常水帖 / 万能短评…）。
+     *
+     * 只有内置预设包与手动填过分类的条目才有值，其余是空串。作用是**分组定位**：
+     * 一次官宣要发的那十几条文案靠「分类 + 项目」才找得到，平铺几百条时只能靠肉眼翻。
+     * 空串在界面上统一显示为「未分类」。
+     *
+     * 用字符串而不是枚举：素材会持续新增分类（换一版预设包就多几个），
+     * 做成枚举等于每加一个分类都要发一次版。
+     */
+    val category: String = "",
+    /** 具体项目（如「奈丝公主｜品牌代言人官宣」）。预设包才有，手动录入默认空串。 */
+    val project: String = "",
     val digest: String = EngageTextPool.digest(body),
 )
 

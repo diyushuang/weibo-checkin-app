@@ -206,6 +206,13 @@ object EngageCodec {
                     put("d", t.deleted)
                     put("s", t.source.name)
                     put("dg", t.digest)
+                    // 只在为 true 时写：老版本读这份 JSON 会忽略未知键，
+                    // 但没必要让绝大多数普通条目多一个字段。
+                    if (t.blank) put("bl", true)
+                    // 同理：分类与项目大多数条目是空串，只在有值时写。
+                    // 单库上限 2000 条后键体积会被放大，能省的两个键就省。
+                    if (t.category.isNotEmpty()) put("cat", t.category)
+                    if (t.project.isNotEmpty()) put("pj", t.project)
                 }
             )
         }
@@ -220,7 +227,11 @@ object EngageCodec {
             val o = arr.optJSONObject(i) ?: continue
             val id = o.optString("i", "")
             val body = o.optString("b", "")
-            if (id.isEmpty() || body.isEmpty()) continue
+            val blank = o.optBoolean("bl", false)
+            // 空白条目本来就该是空正文（转发直接不带附言），不能按「空正文=坏数据」丢掉——
+            // 老版本这里 `body.isEmpty()` 直接 continue，空白条目重启后会静默消失。
+            if (id.isEmpty()) continue
+            if (body.isEmpty() && !blank) continue
             out.add(
                 EngageText(
                     id = id,
@@ -235,6 +246,9 @@ object EngageCodec {
                     deleted = o.optBoolean("d", false),
                     source = runCatching { TextSource.valueOf(o.optString("s", "MANUAL")) }
                         .getOrDefault(TextSource.MANUAL),
+                    blank = blank,
+                    category = o.optString("cat", ""),
+                    project = o.optString("pj", ""),
                     digest = o.optString("dg", "").ifEmpty { EngageTextPool.digest(body) },
                 )
             )
