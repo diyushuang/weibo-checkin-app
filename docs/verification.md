@@ -4,25 +4,25 @@
 > [`docs/architecture.md`](architecture.md)，功能对照见
 > [`docs/review/refactor-audit-2026-11-15.md`](review/refactor-audit-2026-11-15.md)。
 
-## 1. 当前基线（0.15.0 / versionCode 46，2026-11-20 实测）
+## 1. 当前基线（0.16.0 / versionCode 47，2026-11-21 实测）
 
 | 项 | 数值 |
 | --- | --- |
-| JVM 单测 | **603 个（39 个测试类），0 失败 / 0 跳过** |
-| 覆盖率（JaCoCo，行） | **4,150 / 16,302 ≈ 25.5%**（明细与补测优先级见 [`testing.md`](testing.md)） |
+| JVM 单测 | **639 个（41 个测试类），0 失败 / 0 跳过** |
+| 覆盖率（JaCoCo，行） | **4,267 / 16,766 ≈ 25.5%**（明细与补测优先级见 [`testing.md`](testing.md)） |
 | 仪器测试 | 7 个（需要设备/模拟器，CI 未接入 emulator） |
 | lint | 四个模块 `lintDebug` 均 0 errors / 0 warnings（`NewApi` 为硬错误，`GradleDependency` 等版本提示已显式关闭，理由见各模块 `build.gradle.kts`） |
 | detekt | 三模块 0 违规（`:core`/`:data`/`:domain`；仅开 `LongMethod`/`LargeClass`/`LongParameterList` 三条规则，6 条抓取链路存量违规圈进 baseline，见 `core/config/detekt/`） |
 | Kotlin 编译告警 | 0（`-Pkotlin.compiler.execution.strategy=in-process`） |
-| debug APK | **14.66 MB** |
-| release APK | **3.92 MB**（R8 + 资源收缩；0.15.0 发版产物是 4.11 MB，差异来自死资源清理与 R8 回归） |
+| debug APK | **14.75 MB** |
+| release APK | **3.98 MB**（R8 + 资源收缩；比 0.15.0 发版产物的 4.11 MB 还小 —— 预设资产约 +119 KB，被 11-20 批次清掉的死代码与资源抵掉） |
 | release 冷启动 | 864 ms（热安装）/ 3195 ms（全新安装）——**0.11.0 的数据，未复测** |
 
 > 上一版基线（0.11.0：331 单测 / release 3.63 MB）已作废，只在 git 历史里可查。
 > 数字口径：模块规模与路由数由 `find` / `grep` 统计，覆盖率由
 > `./gradlew :app:jacocoTestReport` 生成，**不要手抄旧值**。
 
-## 2. 最近一次全量门禁（2026-11-20）
+## 2. 最近一次全量门禁（2026-11-21）
 
 ```
 JAVA_HOME=$JDK17_HOME ./gradlew clean :app:testDebugUnitTest :app:assembleDebug \
@@ -32,12 +32,12 @@ BUILD SUCCESSFUL
 
 | 任务 | 结果 |
 | --- | --- |
-| `:app:testDebugUnitTest` | 603 用例 / 0 失败 / 0 跳过 |
+| `:app:testDebugUnitTest` | 639 用例 / 41 类 / 0 失败 / 0 跳过 |
 | `lintDebug`（app / core / data / domain） | 四模块均 0 errors / 0 warnings |
 | `detekt`（core / data / domain） | 三模块均 0 违规（6 条存量在 baseline 里） |
-| `:app:assembleDebug` | `app-debug.apk` 14.66 MB |
-| `:app:assembleRelease` | `app-release.apk` 3.92 MB |
-| `:app:jacocoTestReport` | 行覆盖 25.5% |
+| `:app:assembleDebug` | `app-debug.apk` 14.75 MB |
+| `:app:assembleRelease` | `app-release.apk` 3.98 MB（签名 CN=WCM Checkin，与旧版同一把 keystore） |
+| `:app:jacocoTestReport` | 行覆盖 25.5%（4,267 / 16,766） |
 
 产物核验（`app/build/outputs/mapping/release/mapping.txt`）：
 

@@ -1,6 +1,6 @@
 # 架构说明
 
-> 适用版本：`0.15.0`（versionCode 46）
+> 适用版本：`0.16.0`（versionCode 47）
 > 规模数字由 `docs/testing.md` 的覆盖率报告与 `find` 统计得出，改代码后请一并更新。
 > 本文描述**当前真实结构**。迁移过程中的取舍与历史包袱不在这里叙述，见
 > [`docs/review/refactor-audit-2026-11-15.md`](review/refactor-audit-2026-11-15.md)；
@@ -13,10 +13,10 @@
 
 | 模块 | 规模 | 职责一句话 |
 | --- | --- | --- |
-| `:core` | 43 文件 / 8,601 行 | 共享内核：模型、端口接口、纯算法、微博客户端、文件与媒体原语 |
-| `:data` | 11 文件 / 2,466 行 | 需要 `Context` 的本地状态：账号表、抓取设置、超话缓存、凭证库、端口适配器 |
-| `:domain` | 12 文件 / 4,004 行 | 服务编排：签到、保活、抓取、自动重登。只认端口，不认实现 |
-| `:app` | 61 文件 / 14,929 行 | Compose UI、Navigation 壳、WorkManager、Hilt 组合根 |
+| `:core` | 44 文件 / 8,996 行 | 共享内核：模型、端口接口、纯算法、微博客户端、文件与媒体原语 |
+| `:data` | 11 文件 / 2,551 行 | 需要 `Context` 的本地状态：账号表、抓取设置、超话缓存、凭证库、端口适配器 |
+| `:domain` | 13 文件 / 4,324 行 | 服务编排：签到、保活、抓取、自动重登。只认端口，不认实现 |
+| `:app` | 62 文件 / 15,397 行 | Compose UI、Navigation 壳、WorkManager、Hilt 组合根 |
 
 ```
 :app
@@ -135,7 +135,7 @@ ViewModel。只有一个 Activity，只有登录页例外。
 | 超话快照 | `HomeViewModel.topicStates: StateFlow<Map<String, TopicState>>`，IO 写、主线程读，避免遍历时并发扩容 |
 | 抓取闸门 | `CrawlService` 单实例 + companion 里的 `GATE` / `STOP`，即使误配两个实例也不会出现两个闸门 |
 | 账号表并发 | `AccountStore` 的读改写在 `LOCK` 内；抓取设置由 `CrawlSettings.LOCK` 保护 |
-| 可测性 | 纯函数（`CrawlPlanner` / `CrawlCursor` / `CrawlProgress.reduce` / `AssetName` / `ReloginPolicy` / `CookieLife`）保持 JVM 可测，是 603 个 JVM 单测的主体；编排服务（`CheckinService` / `AutoRelogin` / `EngageService` 全链路）已补上特征测试，可测性靠**不带 Context 的窄端口**（见 [`testing.md`](testing.md)） |
+| 可测性 | 纯函数（`CrawlPlanner` / `CrawlCursor` / `CrawlProgress.reduce` / `AssetName` / `ReloginPolicy` / `CookieLife`）保持 JVM 可测，是 639 个 JVM 单测的主体；编排服务（`CheckinService` / `AutoRelogin` / `EngageService` 全链路）已补上特征测试，可测性靠**不带 Context 的窄端口**（见 [`testing.md`](testing.md)） |
 
 ### 3.3 依赖注入
 

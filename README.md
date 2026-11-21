@@ -78,7 +78,8 @@
 - **超话互动任务（v0.12.0，默认关闭；v0.12.1 修「执行中没反馈、发帖总被预算砍掉」，
   v0.12.2 真机实测修「评论点赞因帖子流 403 全灭」等五处，
   v0.12.3 修「后台自动执行永远不跑」；v0.13.0 起节奏可调 + 单项动作 + 过程可视化，
-  v0.14.0 起三套文案库 + 四个动作各自子页面）**：
+  v0.14.0 起三套文案库 + 四个动作各自子页面；v0.16.0 起内置预设文案包 +
+  分类筛选 + 文案编辑 / 停用恢复）**：
   底栏「任务」页可为**指定的一个超话**设定评论 / 转发 / 点赞 / 发帖的每日次数，
   用于完成超话经验任务。**默认不会自己跑**，需要在任务页点「立即执行一次」；
   想让它自动执行，得另外打开「打开 App 时自动执行」开关。
@@ -418,6 +419,8 @@ Android 只允许签名一致的 APK 覆盖安装，否则报「软件包与现�
 ├── build.gradle.kts         # AGP 8.13.2 + Kotlin 1.9.24 + Hilt + KSP
 ├── CHANGELOG.md             # 版本变更（发版时与 versionName 同步）
 ├── docs/                    # architecture / verification / design / research / review
+├── tools/
+│   └── gen_preset_texts.py  # 把控评文案总表编译成 app/src/main/assets/preset_texts.json
 ├── .github/workflows/
 │   ├── build-apk.yml        # 日常 push：单测 + assembleDebug + 上传 APK 产物
 │   └── release-apk.yml      # 推 v* tag：签名 release APK + 自动发 GitHub Release
@@ -429,6 +432,8 @@ Android 只允许签名一致的 APK 覆盖安装，否则报「软件包与现�
     ├── keystore/            # 固定签名 keystore（gitignore，需自行备份）
     └── src/main/
         ├── AndroidManifest.xml
+        ├── assets/
+        │   └── preset_texts.json                  # 内置预设文案包 396 条（脚本生成，勿手改）
         ├── java/com/wcm/checkin/
         │   ├── WcmApp.kt / MainActivity.kt        # Hilt 入口 + NavHost 壳（4 Tab + 5 条子 route）
         │   ├── DomainModule.kt                    # 13 条 @Provides：端口适配器 + 8 个服务
