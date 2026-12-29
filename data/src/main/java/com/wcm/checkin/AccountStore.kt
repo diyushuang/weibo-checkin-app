@@ -351,17 +351,30 @@ object AccountStore {
         synchronized(LOCK) { save(ctx, mergeAccounts(load(ctx), snapshot)) }
     }
 
+    /**
+     * upsert 的纯合并逻辑（JVM 可测）：
+     * 换登录方式重登时，如果新 Cookie 没带 ALC，不清掉已有 `alcAt` 元数据；`lastResult` 与 `lastResultAt` 成对保留。
+     */
+    fun mergeUpsert(list: List<Account>, account: Account): List<Account> {
+        val out = list.toMutableList()
+        val idx = out.indexOfFirst { it.uid.isNotEmpty() && it.uid == account.uid }
+        if (idx >= 0) {
+            val old = out[idx]
+            out[idx] = account.copy(
+                lastResult = old.lastResult,
+                lastResultAt = old.lastResultAt,
+                alcAt = if (account.alcAt > 0L) account.alcAt else old.alcAt,
+            )
+        } else {
+            out.add(account)
+        }
+        return out
+    }
+
     /** 按 uid upsert（同微博号换 cookie 只更新一行）。 */
     fun upsert(ctx: Context, account: Account) {
         synchronized(LOCK) {
-            val list = load(ctx)
-            val idx = list.indexOfFirst { it.uid.isNotEmpty() && it.uid == account.uid }
-            if (idx >= 0) {
-                list[idx] = account.copy(lastResult = list[idx].lastResult)
-            } else {
-                list.add(account)
-            }
-            save(ctx, list)
+            save(ctx, mergeUpsert(load(ctx), account))
         }
     }
 

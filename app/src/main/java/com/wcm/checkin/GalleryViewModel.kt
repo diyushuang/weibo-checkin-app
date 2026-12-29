@@ -22,7 +22,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 sealed interface GalleryEvent {
     data class Toast(val text: String) : GalleryEvent
@@ -74,7 +73,7 @@ class GalleryViewModel @Inject constructor(
 
     private val logLines = ArrayDeque<String>()
     private val timeFmt: ThreadLocal<SimpleDateFormat> =
-        ThreadLocal.withInitial { SimpleDateFormat("HH:mm:ss", Locale.CHINA) }
+        ThreadLocal.withInitial { CstTime.newFormat("HH:mm:ss") }
 
     private var countUri = ""
     private var countValue = -1

@@ -107,7 +107,7 @@ object WeiboPasswordLogin {
         /** 合并成 Cookie 头 + 各 cookie 的到期时间。 */
         fun merged(): Pair<String, Map<String, Long>> {
             val expiries = LinkedHashMap<String, Long>()
-            for (c in byName.values) if (c.expiresAt > 0L) expiries[c.name] = c.expiresAt
+            for (c in byName.values) if (c.persistent && SetCookieExpiry.isPlausibleExpiry(c.expiresAt)) expiries[c.name] = c.expiresAt
             val text = byName.values
                 .filter { it.value.isNotEmpty() }
                 .joinToString("; ") { "${it.name}=${it.value}" }

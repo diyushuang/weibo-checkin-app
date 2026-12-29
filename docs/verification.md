@@ -4,17 +4,17 @@
 > [`docs/architecture.md`](architecture.md)，功能对照见
 > [`docs/review/refactor-audit-2026-11-15.md`](review/refactor-audit-2026-11-15.md)。
 
-## 1. 当前基线（0.16.0 / versionCode 47，2026-11-21 实测）
+## 1. 当前基线（0.16.1 / versionCode 48，2026-12-29 实测）
 
 | 项 | 数值 |
 | --- | --- |
-| JVM 单测 | **639 个（41 个测试类），0 失败 / 0 跳过** |
-| 覆盖率（JaCoCo，行） | **4,267 / 16,766 ≈ 25.5%**（明细与补测优先级见 [`testing.md`](testing.md)） |
+| JVM 单测 | **663 个（46 个测试类），0 失败 / 0 跳过** |
+| 覆盖率（JaCoCo，行） | **4,267 / 16,766 ≈ 25.5%**（0.16.0 实测，0.16.1 未重测；明细与补测优先级见 [`testing.md`](testing.md)） |
 | 仪器测试 | 7 个（需要设备/模拟器，CI 未接入 emulator） |
 | lint | 四个模块 `lintDebug` 均 0 errors / 0 warnings（`NewApi` 为硬错误，`GradleDependency` 等版本提示已显式关闭，理由见各模块 `build.gradle.kts`） |
 | detekt | 三模块 0 违规（`:core`/`:data`/`:domain`；仅开 `LongMethod`/`LargeClass`/`LongParameterList` 三条规则，6 条抓取链路存量违规圈进 baseline，见 `core/config/detekt/`） |
 | Kotlin 编译告警 | 0（`-Pkotlin.compiler.execution.strategy=in-process`） |
-| debug APK | **14.75 MB** |
+| debug APK | **14.75 MB**（0.16.1 实测内容体积 15,303,687 字节，比 0.16.0 多约 6 KB；本机全量门禁产出的文件因 zip 对齐填充显示为 16.98 MB，与代码体积无关） |
 | release APK | **3.98 MB**（R8 + 资源收缩；比 0.15.0 发版产物的 4.11 MB 还小 —— 预设资产约 +119 KB，被 11-20 批次清掉的死代码与资源抵掉） |
 | release 冷启动 | 864 ms（热安装）/ 3195 ms（全新安装）——**0.11.0 的数据，未复测** |
 
@@ -22,22 +22,22 @@
 > 数字口径：模块规模与路由数由 `find` / `grep` 统计，覆盖率由
 > `./gradlew :app:jacocoTestReport` 生成，**不要手抄旧值**。
 
-## 2. 最近一次全量门禁（2026-11-21）
+## 2. 最近一次全量门禁（2026-12-29）
 
 ```
-JAVA_HOME=$JDK17_HOME ./gradlew clean :app:testDebugUnitTest :app:assembleDebug \
-  :app:assembleRelease :app:lintDebug :app:jacocoTestReport detekt
+JAVA_HOME=$JDK17_HOME ./gradlew :app:testDebugUnitTest :app:assembleRelease \
+  detekt :app:lintDebug :core:lintDebug :data:lintDebug :domain:lintDebug \
+  -Pkotlin.compiler.execution.strategy=in-process
 BUILD SUCCESSFUL
 ```
 
 | 任务 | 结果 |
 | --- | --- |
-| `:app:testDebugUnitTest` | 639 用例 / 41 类 / 0 失败 / 0 跳过 |
-| `lintDebug`（app / core / data / domain） | 四模块均 0 errors / 0 warnings |
+| `:app:testDebugUnitTest` | 663 用例 / 46 类 / 0 失败 / 0 跳过 |
+| `lintDebug`（app / core / data / domain） | 四模块均通过（app / core 报告 0 errors / 0 warnings） |
 | `detekt`（core / data / domain） | 三模块均 0 违规（6 条存量在 baseline 里） |
-| `:app:assembleDebug` | `app-debug.apk` 14.75 MB |
-| `:app:assembleRelease` | `app-release.apk` 3.98 MB（签名 CN=WCM Checkin，与旧版同一把 keystore） |
-| `:app:jacocoTestReport` | 行覆盖 25.5%（4,267 / 16,766） |
+| `:app:assembleRelease` | `app-release.apk` 3.98 MB，与 0.16.0 持平（签名 CN=WCM Checkin，与旧版同一把 keystore） |
+| `:app:jacocoTestReport` | 0.16.1 未重测（0.16.0 行覆盖 25.5%，4,267 / 16,766） |
 
 产物核验（`app/build/outputs/mapping/release/mapping.txt`）：
 
@@ -71,6 +71,18 @@ BUILD SUCCESSFUL
   浏览页 `LazyVerticalGrid` 分组头/多选/五种排序/筛选 chip 正常；
   实测单图删除 106→105、批量删除 105→104 且退出多选、批量分享拉起系统 chooser。
 - 登录页：微博官方登录 WebView 正常打开；浏览博主页空态正常。
+
+**0.16.1 网页登录与有效期修复专项（2026-12-29，Android 14 模拟器，系统时区 GMT）**
+
+- 真实账号走短信验证码登录、账号密码登录各一轮，均有脱敏探针记录回跳链与各域名 Cookie 字段：
+  两种方式都成功入库并能在超话列表读到账号数据；账号密码登录链路多一道短信二次验证页，
+  且跨域跳转出现两段各约 5.6 秒的慢响应（旧版在这期间可能重载登录页）。
+- 修复版覆盖安装后，在 GMT 时区设备上首页显示「登录于 12月29日 20:53 · 服务端到期 1月28日
+  20:53 · 剩余 30 天」，与 Cookie 自带的 `ALF`（登录 + 30 天）一致；旧版在同一设备显示成 12:53、
+  剩余 29 天。
+- 修复版打开登录页：官方页面正常渲染，状态行「等待微博登录…」，导航白名单 0 条拦截记录。
+- 未覆盖：用户手机上「短信验证码登录卡住」的原始现场没能在模拟器复现（模拟器上两种方式
+  修改前即可成功），补同步的新触发条件只有 JVM 单测覆盖，没有做真实登录的端到端触发。
 
 **后台与网络**
 

@@ -1,6 +1,5 @@
 package com.wcm.checkin
 
-import okhttp3.Cookie
 import okhttp3.Request
 import org.json.JSONObject
 
@@ -95,12 +94,9 @@ object WeiboAuthApi {
                 if (!resp.isSuccessful) {
                     throw WeiboHttp.httpFailure("探活", resp.code)
                 }
-                // 服务端声明的到期时间：优先取登录关键字段的 Set-Cookie 属性
-                val expiryByName = LinkedHashMap<String, Long>()
-                for (header in resp.headers("set-cookie")) {
-                    val parsed = Cookie.parse(resp.request.url, header) ?: continue
-                    if (parsed.expiresAt > 0L) expiryByName[parsed.name] = parsed.expiresAt
-                }
+                // 服务端声明的到期时间：只收 SUB/SUBP/ALF 的显式 Expires/Max-Age，
+                // 会话 Cookie 的 9999 年伪值、跨域 Domain 拒绝与 Max-Age=0 删除均由 SetCookieExpiry 过滤。
+                val expiryByName = SetCookieExpiry.collectHeaderExpiries(resp.headers("set-cookie"))
                 WeiboHttp.mergeSetCookies(jar, resp)
                 val body = resp.body?.string().orEmpty()
                 val payload = try {

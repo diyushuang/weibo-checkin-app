@@ -194,7 +194,6 @@ object ReloginPolicy {
 internal object ReloginTime {
     fun format(epochMs: Long): String {
         if (epochMs <= 0L) return "未知"
-        return java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA)
-            .format(java.util.Date(epochMs))
+        return CstTime.format("yyyy-MM-dd HH:mm", epochMs)
     }
 }

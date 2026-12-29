@@ -7,9 +7,9 @@ package com.wcm.checkin
  *
  * 1. **寿命只从「真实登录 / 凭证换发」起算**，不是从「同步到面板」起算；
  *    同步、探活成功都只是观察，不能让寿命重新计时。
- * 2. **服务端到期与推算到期分开**：`serverExpiresAt` 来自 Set-Cookie 的
- *    `Expires`/`Max-Age` 或 cookie 里的 ALF；`estimatedAt` 是按经验寿命推算的。
- *    两者取更早者作为最终判定，但界面上分别展示。
+ * 2. **服务端到期与推算到期分开**：`serverExpiresAt` 来自 `SUB` 显式 Set-Cookie 到期或
+ *    cookie 里的 `ALF`（过滤会话 Cookie 的 9999 年伪值与短命名/标记 Cookie）；`estimatedAt`
+ *    是按经验寿命推算的。服务端声明到期优先，仅缺失时退回经验推算。
  * 3. 真实登录时间 [View.loginAt] 与同步时间 [View.syncedAt] 分开，互不冒充。
  *
  * 基准优先级：`loginAt`（SSOLoginState / 本次登录时刻）与 `rotatedAt`（微博真换发了
@@ -27,6 +27,9 @@ object CookieLife {
     const val WARN_DAYS = 2
 
     private const val DAY_MS = 86_400_000L
+
+    /** 服务端声明寿命超过 400 天（或 9999 年伪值）视为脏值，退回 ALF/经验口径。 */
+    private const val MAX_SERVER_TTL_MS = 400L * DAY_MS
 
     /** 到期状态；[UNKNOWN] 表示没有任何可用的时间锚点。 */
     enum class State { OK, EXPIRING, EXPIRED, UNKNOWN }
@@ -56,6 +59,9 @@ object CookieLife {
     ) {
         val alert: Boolean get() = state == State.EXPIRING || state == State.EXPIRED
         val known: Boolean get() = state != State.UNKNOWN
+
+        /** 四舍五入后的剩余整天天数：刚登录 29.999 天应显示 30 天，不再被向下截断成 29。 */
+        val daysLeftRounded: Int get() = daysLeft?.let { Math.round(it).toInt() } ?: 0
         /**
          * 最终判定是否来自服务端声明。
          *
@@ -128,9 +134,14 @@ object CookieLife {
             anchor > 0L && alfRaw <= anchor -> 0L
             else -> alfRaw
         }
-        val server = listOf(serverExpiresAt, alf)
-            .filter { it > 0L && (anchor <= 0L || it > anchor) }
-            .minOrNull() ?: 0L
+        // 显式传入的 serverExpiresAt（已由服务端 Set-Cookie / 探活解析过滤）优先于 ALF，
+        // 不再取 min 把新换发的 SUB 寿命拉回旧 ALF；过滤 9999 年伪值与离谱超长期限。
+        val explicit = serverExpiresAt.takeIf { it ->
+            it > 0L && (anchor <= 0L || it > anchor) &&
+                SetCookieExpiry.isPlausibleExpiry(it) &&
+                (anchor <= 0L || it - anchor <= MAX_SERVER_TTL_MS)
+        } ?: 0L
+        val server = if (explicit > 0L) explicit else alf
 
         // 服务端声明优先于经验值。
         //

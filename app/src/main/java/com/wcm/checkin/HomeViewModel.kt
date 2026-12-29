@@ -21,9 +21,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
-import java.util.Locale
 import kotlin.random.Random
 
 /** 各账号最近一次超话状态（key = uid）。 */
@@ -136,10 +134,12 @@ class HomeViewModel @Inject constructor(
     private val topicStore = HomeTopicStates()
     val topicStates: StateFlow<Map<String, TopicState>> = topicStore.states
 
+    // 界面上的时间统一按北京时间显示（口径与原因见 CstTime）：设备不在东八区时，
+    // 不再把服务端的 20:45 显示成 12:45，造成「登录时间和到期时间都不对」的错觉。
     private val timeFmt: ThreadLocal<SimpleDateFormat> =
-        ThreadLocal.withInitial { SimpleDateFormat("HH:mm:ss", Locale.CHINA) }
+        ThreadLocal.withInitial { CstTime.newFormat("HH:mm:ss") }
     private val stampFmt: ThreadLocal<SimpleDateFormat> =
-        ThreadLocal.withInitial { SimpleDateFormat("M月d日 HH:mm", Locale.CHINA) }
+        ThreadLocal.withInitial { CstTime.newFormat("M月d日 HH:mm") }
 
     companion object {
         private const val LOG_MAX_LINES = 500
@@ -339,7 +339,7 @@ class HomeViewModel @Inject constructor(
             days <= -1 -> ctx.getString(R.string.cookie_expired_days_fmt, -days.toInt())
             days <= 0 -> ctx.getString(R.string.cookie_expired)
             days < 1 -> ctx.getString(R.string.cookie_left_today)
-            else -> ctx.getString(R.string.cookie_left_days_fmt, days.toInt())
+            else -> ctx.getString(R.string.cookie_left_days_fmt, life.daysLeftRounded)
         }
     }
 
@@ -379,7 +379,7 @@ class HomeViewModel @Inject constructor(
     // ========================= Hero / 账号行 =========================
 
     private fun greeting(): String {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val hour = CstTime.hourOfDay()
         return ctx.getString(
             when (hour) {
                 in 5..10 -> R.string.greeting_morning
@@ -391,7 +391,7 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun dateLabel(): String =
-        SimpleDateFormat("M月d日 · EEE", Locale.CHINA).format(Date())
+        CstTime.format("M月d日 · EEE", System.currentTimeMillis())
 
     private fun renderTopicProgress(accounts: List<Account>, panelReady: Boolean) {
         val known = topicStates.value.values.filter {

@@ -1,5 +1,6 @@
 package com.wcm.checkin
 
+import android.util.Log
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -183,26 +184,38 @@ object WeiboHttp {
     fun cookieToString(map: Map<String, String>): String =
         map.entries.joinToString("; ") { "${it.key}=${it.value}" }
 
-    /** 合并响应里的 Set-Cookie（登录态轮换：换发的新 SUB 就在这里进来）。 */
+    /** 合并响应里的 Set-Cookie（登录态轮换：换发的新 SUB 就在这里进来；Max-Age=0 删除型不再误写回）。 */
     internal fun mergeSetCookies(base: LinkedHashMap<String, String>, response: Response) {
         for (header in response.headers("set-cookie")) {
-            val kv = header.substringBefore(';')
-            val key = kv.substringBefore('=').trim()
-            val value = kv.substringAfter('=', "").trim()
-            if (key.isNotEmpty() && value.isNotEmpty()) base[key] = value
+            SetCookieExpiry.mergeSetCookieInto(base, header)
         }
     }
 
-    /** 登录凭据相关的 cookie：只有它们的到期时间能代表「服务端到期」。 */
-    val LOGIN_EXPIRY_COOKIES = setOf("SUB", "SUBP", "SCF", "SSOLoginState", "ALF")
-
     /**
-     * 从 Set-Cookie 的 Expires/Max-Age 里取服务端声明到期；没有再退回 cookie 的 ALF。
-     * 取登录关键字段里**最早**的一个 —— 任何一个关键凭据先到期，登录态就撑不到更晚。
+     * 主会话到期解析：优先看 `SUB` 的显式 Set-Cookie 到期，没有再退回 Cookie 里的 `ALF` 时间戳，
+     * 最后才退到 `SUBP`/`ALF` 的显式属性；过滤 9999 年会话 Cookie 假值，不再跨字段取最小值。
      */
-    fun serverExpiryFromHeaders(expiries: Map<String, Long>, mergedCookie: String): Long =
-        expiries.filterKeys { it in LOGIN_EXPIRY_COOKIES }.values.minOrNull()
-            ?: CookieLife.serverExpiryOf(mergedCookie)
+    fun serverExpiryFromHeaders(expiries: Map<String, Long>, mergedCookie: String): Long {
+        val sub = expiries["SUB"]?.takeIf { SetCookieExpiry.isPlausibleExpiry(it) } ?: 0L
+        if (sub > 0L) {
+            // 这条路径还没有真实样本（实测探活接口不下发 SUB 的到期）：只记时间、不记 Cookie 值，
+            // 等线上出现第一条样本后据此确认「SUB 显式到期优先于 ALF」是否可靠。
+            val alf = CookieLife.serverExpiryOf(mergedCookie)
+            Log.i(
+                TAG,
+                "server expiry from SUB Set-Cookie: sub=${CstTime.format("yyyy-MM-dd HH:mm:ss", sub)}" +
+                    " alf=${if (alf > 0L) CstTime.format("yyyy-MM-dd HH:mm:ss", alf) else "none"}" +
+                    " diffHours=${if (alf > 0L) (sub - alf) / 3_600_000L else -1}",
+            )
+            return sub
+        }
+        val alf = CookieLife.serverExpiryOf(mergedCookie)
+        if (alf > 0L) return alf
+        for (v in listOf(expiries["SUBP"], expiries["ALF"])) {
+            if (v != null && SetCookieExpiry.isPlausibleExpiry(v)) return v
+        }
+        return 0L
+    }
 
     // ---------- 登录墙识别（S11 信号）----------
 
@@ -296,8 +309,15 @@ object WeiboHttp {
             for (header in response.headers("set-cookie")) {
                 val kv = header.substringBefore(';')
                 val key = kv.substringBefore('=').trim()
+                if (key.isEmpty()) continue
+                // Max-Age=0 是服务端在删这个 Cookie（登出 / 作废），不能当新值写回
+                if (SetCookieExpiry.isDeletion(header)) {
+                    jar.remove(key)
+                    domains.remove(key)
+                    continue
+                }
                 val value = kv.substringAfter('=', "").trim()
-                if (key.isEmpty() || value.isEmpty()) continue
+                if (value.isEmpty()) continue
                 jar[key] = value
                 // Domain 属性只记不用于过滤（见类注释）
                 val domain = header.split(';')
@@ -439,5 +459,6 @@ object WeiboHttp {
 
     private const val BASE_WEB_ORIGIN = "https://weibo.com"
     private const val FORM_CONTENT_TYPE = "application/x-www-form-urlencoded"
+    private const val TAG = "WcmAuth"
     private val FORM_MEDIA_TYPE = "application/x-www-form-urlencoded".toMediaType()
 }

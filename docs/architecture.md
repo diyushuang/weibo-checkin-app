@@ -1,6 +1,6 @@
 # 架构说明
 
-> 适用版本：`0.16.0`（versionCode 47）
+> 适用版本：`0.16.1`（versionCode 48）
 > 规模数字由 `docs/testing.md` 的覆盖率报告与 `find` 统计得出，改代码后请一并更新。
 > 本文描述**当前真实结构**。迁移过程中的取舍与历史包袱不在这里叙述，见
 > [`docs/review/refactor-audit-2026-11-15.md`](review/refactor-audit-2026-11-15.md)；
@@ -49,7 +49,7 @@
 | --- | --- |
 | 模型 | `Account`、`CrawlTarget`、`CrawlIndex` 记录、`AccountStatusHead` |
 | 端口 | `AccountPort`（账号表读写）／`CrawlSettingsPort`／`TopicCachePort`／`PanelPort`／`CredentialPort`／`ProbePort`（探活，签到链路专用） |
-| 纯算法 | `AssetName`、`Hashing`、`CrawlCursor`、`ReloginPolicy`、`CookieLife`、`PanelUrl` |
+| 纯算法 | `AssetName`、`Hashing`、`CrawlCursor`、`ReloginPolicy`、`CookieLife`、`PanelUrl`、`LoginCookiePolicy`（网页登录的 Cookie 候选 / 轮询 / 补同步判定）、`SetCookieExpiry`（Set-Cookie 到期解析）、`CstTime`（界面时间统一按北京时间展示） |
 | 微博客户端 | `WeiboHttp`（出站基座 + 域名白名单）、`WeiboAuthApi`、`WeiboTopicApi`、`WeiboPostApi`、`WeiboImageUrl`、`WeiboThrottle`、`WebAjax`、`GuestSession`、`WeiboPasswordLogin`、`WeiboAlcLogin` |
 | 超话互动任务 | `EngageModels`（模型）、`EngageTextPool`（文案与正文组装）、`EngagePlanner`（规划）、`EngageGuard`（熔断）、`EngageSchedule`（日期与排期）、`EngageCodec`（序列化）、`EngagePorts`（两个窄端口）、`WeiboWriteApi`（四动作+删除）、`WeiboFeedApi`（帖子流） |
 | 文件与媒体 | `CrawlIndex`、`SafTreeStore`、`GalleryFiles`、`Takeover`、`RemoteBytes`、`GifEncoder`、`LivePhotoConverter` |
@@ -135,7 +135,7 @@ ViewModel。只有一个 Activity，只有登录页例外。
 | 超话快照 | `HomeViewModel.topicStates: StateFlow<Map<String, TopicState>>`，IO 写、主线程读，避免遍历时并发扩容 |
 | 抓取闸门 | `CrawlService` 单实例 + companion 里的 `GATE` / `STOP`，即使误配两个实例也不会出现两个闸门 |
 | 账号表并发 | `AccountStore` 的读改写在 `LOCK` 内；抓取设置由 `CrawlSettings.LOCK` 保护 |
-| 可测性 | 纯函数（`CrawlPlanner` / `CrawlCursor` / `CrawlProgress.reduce` / `AssetName` / `ReloginPolicy` / `CookieLife`）保持 JVM 可测，是 639 个 JVM 单测的主体；编排服务（`CheckinService` / `AutoRelogin` / `EngageService` 全链路）已补上特征测试，可测性靠**不带 Context 的窄端口**（见 [`testing.md`](testing.md)） |
+| 可测性 | 纯函数（`CrawlPlanner` / `CrawlCursor` / `CrawlProgress.reduce` / `AssetName` / `ReloginPolicy` / `CookieLife`）保持 JVM 可测，是 663 个 JVM 单测的主体；编排服务（`CheckinService` / `AutoRelogin` / `EngageService` 全链路）已补上特征测试，可测性靠**不带 Context 的窄端口**（见 [`testing.md`](testing.md)） |
 
 ### 3.3 依赖注入
 

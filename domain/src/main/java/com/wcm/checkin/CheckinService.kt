@@ -3,9 +3,7 @@ package com.wcm.checkin
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import kotlin.random.Random
 
 /**
@@ -35,11 +33,11 @@ class CheckinService(
     )
 
     private val timeFmt = ThreadLocal.withInitial {
-        SimpleDateFormat("HH:mm:ss", Locale.CHINA)
+        CstTime.newFormat("HH:mm:ss")
     }
 
     internal fun now(): String {
-        val fmt = timeFmt.get() ?: SimpleDateFormat("HH:mm:ss", Locale.CHINA)
+        val fmt = timeFmt.get() ?: CstTime.newFormat("HH:mm:ss")
         return fmt.format(Date())
     }
 

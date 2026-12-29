@@ -20,7 +20,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 /** 超话页的一次性 UI 事件：Toast / 只读弹窗 / 剪贴板 / 外跳。 */
 sealed interface TopicEvent {
@@ -65,9 +64,9 @@ class TopicViewModel @Inject constructor(
     // SimpleDateFormat 非线程安全。原先这两个字段靠「只在 render() 的主线程用」这条
     // 隐性约定，noteCheckin() 在 IO 线程就得单独 new（见该方法注释）。
     // 改成 ThreadLocal 后，任何线程调用都安全，约定不再靠人记。
-    private val timeFmt = ThreadLocal.withInitial { SimpleDateFormat("HH:mm", Locale.CHINA) }
+    private val timeFmt = ThreadLocal.withInitial { CstTime.newFormat("HH:mm") }
     private val dateFmt =
-        ThreadLocal.withInitial { SimpleDateFormat("M月d日 HH:mm", Locale.CHINA) }
+        ThreadLocal.withInitial { CstTime.newFormat("M月d日 HH:mm") }
 
     data class TopicRow(
         val uid: String,
