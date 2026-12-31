@@ -47,7 +47,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -59,6 +59,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 private const val ROUTE_HOME = "home"
 private const val ROUTE_TOPICS = "topics"
@@ -77,6 +78,9 @@ private const val ROUTE_ENGAGE_TEXTS = "engage_texts"
 /** 四个小任务共用一条 route，`{action}` 取 [EngageAction.key]。 */
 private const val ROUTE_ENGAGE_TASK = "engage_task"
 private const val ROUTE_ENGAGE_POSTS = "engage_posts"
+
+/** 签到统计（二级页，从首页顶栏的统计按钮进入）。 */
+private const val ROUTE_CHECKIN_STATS = "checkin_stats"
 
 /**
  * 单 Activity + Navigation Compose 壳：四个 Tab 都是纯 Compose 目的地。
@@ -102,7 +106,9 @@ class MainActivity : ComponentActivity() {
 
         // 后台保活是增值能力：WorkManager 初始化会打开本地数据库，万一失败
         // （数据库损坏 / 系统限制），不该连带首页一起起不来。
-        runCatching { CheckInWorker.schedule(this) }
+        // 放到 IO 线程：WorkManager.getInstance / enqueue 会碰数据库与磁盘，
+        // 留在 onCreate 主线程里会与 setContent 首帧抢时间。
+        AppScope.launch { runCatching { CheckInWorker.schedule(this@MainActivity) } }
 
         setContent {
             val nav = rememberNavController()
@@ -187,7 +193,17 @@ private fun AppShell(
                                 restoreState = true
                             }
                         },
+                        onOpenStats = { nav.navigate(ROUTE_CHECKIN_STATS) },
                         onSetBadge = { badgeState.value = it },
+                    )
+                }
+                composable(ROUTE_CHECKIN_STATS) {
+                    val vm: CheckinStatsViewModel = hiltViewModel()
+                    val statsState by vm.state.collectAsStateWithLifecycle()
+                    CheckinStatsScreen(
+                        state = statsState,
+                        onBack = { nav.popBackStack() },
+                        onRefresh = vm::refresh,
                     )
                 }
                 composable(ROUTE_TOPICS) {
@@ -369,6 +385,9 @@ private fun AppShell(
                     val vm: GalleryBrowseViewModel = hiltViewModel()
                     val state by vm.state.collectAsStateWithLifecycle()
                     val tree = entry.arguments?.getString("tree").orEmpty()
+                    // Compose 作用域里取字符串资源用 stringResource（配置变化会触发重组刷新），
+                    // 不用 LocalContext.current.getString（lint: LocalContextGetResourceValueCall）
+                    val batchShareLabel = stringResource(R.string.gallery_batch_share)
                     var confirmDelete by remember { mutableStateOf(false) }
                     LaunchedEffect(Unit) { vm.start(tree) }
                     OnResume { vm.onResume() }
@@ -395,7 +414,7 @@ private fun AppShell(
                                     context.startActivity(
                                         Intent.createChooser(
                                             send,
-                                            context.getString(R.string.gallery_batch_share),
+                                            batchShareLabel,
                                         ),
                                     )
                                 }
@@ -550,9 +569,9 @@ private fun AppShell(
                     "$ROUTE_ENGAGE_TASK/{action}",
                     arguments = listOf(navArgument("action") { type = NavType.StringType }),
                 ) { entry ->
-                    // 这里必须复用 Activity 作用域的同一个 ViewModel：
-                    // EngageService.onProgress 是单值回调，第二个实例会把它抢走，
-                    // 表现就是「主页进度条不动、子页面在动」。
+                    // 这里必须复用 Activity 作用域的同一个 ViewModel：进度与运行状态由
+                    // EngageService 的 StateFlow 持有（手动执行挂 AppScope），第二个实例
+                    // 不会抢走回调，但会让两个页面各自维护一份状态。
                     val action = entry.arguments?.getString("action")
                         ?.let { key -> EngageAction.entries.firstOrNull { it.key == key } }
                         ?: EngageAction.POST

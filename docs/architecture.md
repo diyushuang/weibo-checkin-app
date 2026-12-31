@@ -1,6 +1,6 @@
 # 架构说明
 
-> 适用版本：`0.16.1`（versionCode 48）
+> 适用版本：`0.18.0`（versionCode 50）
 > 规模数字由 `docs/testing.md` 的覆盖率报告与 `find` 统计得出，改代码后请一并更新。
 > 本文描述**当前真实结构**。迁移过程中的取舍与历史包袱不在这里叙述，见
 > [`docs/review/refactor-audit-2026-11-15.md`](review/refactor-audit-2026-11-15.md)；
@@ -9,14 +9,15 @@
 
 ## 1. 模块划分
 
-四个 Gradle 模块，包名全部是 `com.wcm.checkin`。
+五个 Gradle 模块，包名全部是 `com.wcm.checkin`（`:baselineprofile` 是 Macrobenchmark 采集用的 test 模块，不进 APK）。
 
 | 模块 | 规模 | 职责一句话 |
 | --- | --- | --- |
-| `:core` | 44 文件 / 8,996 行 | 共享内核：模型、端口接口、纯算法、微博客户端、文件与媒体原语 |
-| `:data` | 11 文件 / 2,551 行 | 需要 `Context` 的本地状态：账号表、抓取设置、超话缓存、凭证库、端口适配器 |
-| `:domain` | 13 文件 / 4,324 行 | 服务编排：签到、保活、抓取、自动重登。只认端口，不认实现 |
-| `:app` | 62 文件 / 15,397 行 | Compose UI、Navigation 壳、WorkManager、Hilt 组合根 |
+| `:core` | 51 文件 / 9,866 行 | 共享内核：模型、端口接口、纯算法、微博客户端、文件与媒体原语 |
+| `:data` | 13 文件 / 2,533 行 | 需要 `Context` 的本地状态：账号表、抓取设置、超话缓存、凭证库、端口适配器 |
+| `:domain` | 13 文件 / 4,375 行 | 服务编排：签到、保活、抓取、自动重登。只认端口，不认实现 |
+| `:app` | 71 文件 / 16,605 行 | Compose UI、Navigation 壳、WorkManager、Hilt 组合根 |
+| `:baselineprofile` | 1 文件 | `com.android.test` 模块：启动 / 切 Tab 的 Baseline Profile 采集，不进 APK |
 
 ```
 :app
@@ -49,10 +50,11 @@
 | --- | --- |
 | 模型 | `Account`、`CrawlTarget`、`CrawlIndex` 记录、`AccountStatusHead` |
 | 端口 | `AccountPort`（账号表读写）／`CrawlSettingsPort`／`TopicCachePort`／`PanelPort`／`CredentialPort`／`ProbePort`（探活，签到链路专用） |
-| 纯算法 | `AssetName`、`Hashing`、`CrawlCursor`、`ReloginPolicy`、`CookieLife`、`PanelUrl`、`LoginCookiePolicy`（网页登录的 Cookie 候选 / 轮询 / 补同步判定）、`SetCookieExpiry`（Set-Cookie 到期解析）、`CstTime`（界面时间统一按北京时间展示） |
+| 纯算法 | `AssetName`、`Hashing`、`CrawlCursor`、`ReloginPolicy`、`CookieLife`、`PanelUrl`、`LoginCookiePolicy`（网页登录的 Cookie 候选 / 轮询 / 补同步判定）、`SetCookieExpiry`（Set-Cookie 到期解析）、`CstTime`（界面时间统一按北京时间展示）、`CheckinHistory`（签到历史编解码 + 连续天数 / 30 天窗口统计）、`PanelSignature`（面板同步 HMAC-SHA256 签名）、`ConfigBackup`（配置备份白名单编解码） |
 | 微博客户端 | `WeiboHttp`（出站基座 + 域名白名单）、`WeiboAuthApi`、`WeiboTopicApi`、`WeiboPostApi`、`WeiboImageUrl`、`WeiboThrottle`、`WebAjax`、`GuestSession`、`WeiboPasswordLogin`、`WeiboAlcLogin` |
 | 超话互动任务 | `EngageModels`（模型）、`EngageTextPool`（文案与正文组装）、`EngagePlanner`（规划）、`EngageGuard`（熔断）、`EngageSchedule`（日期与排期）、`EngageCodec`（序列化）、`EngagePorts`（两个窄端口）、`WeiboWriteApi`（四动作+删除）、`WeiboFeedApi`（帖子流） |
 | 文件与媒体 | `CrawlIndex`、`SafTreeStore`、`GalleryFiles`、`Takeover`、`RemoteBytes`、`GifEncoder`、`LivePhotoConverter` |
+| 本地加密 | `SecretBox`（Keystore AES-GCM 字段级加密：账号 cookie / ALC / 游客 cookie 共用） |
 | 进程级资源 | `AppScope`（应用级协程作用域） |
 
 不放：需要 `Context` 持久化的状态、任何 Android UI 依赖。
@@ -60,9 +62,10 @@
 ### `:data` — 本地状态实现
 
 `AccountStore`、`CrawlSettings`、`PanelSettings`、`TopicStore`、`CrawlMarks`、`SafAccess`、
-`StorePrefs`、`SecretBox`（字段级加密）、`SecretHealth`（「本机加密不可用」的持久化标记）、
+`StorePrefs`、`SecretHealth`（「本机加密不可用」的持久化标记；`SecretBox` 已下沉到 `:core`，游客 cookie 与账号 cookie 共用）、
 `CredentialVault`（Keystore 凭证库）、
-`PortAdapters.kt`（5 个端口 32 个方法的转发）、`EngageStore`（互动任务：独立 prefs `wcm_engage`）。
+`PortAdapters.kt`（5 个端口 32 个方法的转发）、`EngageStore`（互动任务：独立 prefs `wcm_engage`）、
+`AutomationSettings`（定时签到开关 / 最近完成日 / 通知去重日）、`CheckinHistoryStore`（`checkin_history.ndjson` 读写与压缩）、`ConfigBackupStore`（配置备份读写）。
 
 不放：View、网络客户端与纯算法（已在 `:core`）。
 
@@ -86,7 +89,18 @@
 
 `WcmApp`（`@HiltAndroidApp`）、`MainActivity`（ComponentActivity + NavHost 壳）、
 `LoginWebViewActivity`（唯一保留 ViewBinding 的页面）、`Theme.kt`（`WcmTheme`）、
-五个 Tab 的 Screen/ViewModel、浏览/选图/预览 route、`CheckInWorker`、`EngageWorker`、`DomainModule`。
+五个 Tab 的 Screen/ViewModel、浏览/选图/预览/签到统计 route、`CheckInWorker`、`EngageWorker`、`DailyCheckinWorker`（+ `DailyCheckinScheduler`）、`DomainModule`。
+
+0.18.0 新增（均在 `:app`，不改变模块依赖方向）：
+
+| 文件 | 职责 |
+| --- | --- |
+| `WcmNotify.kt` | 三个通知渠道（签到结果 / 登录态 / 互动任务）+ 登录态每日去重提醒 |
+| `DailyCheckinWorker.kt` | `DailyCheckinScheduler`（排期同步）+ `DailyCheckinPlan`（纯函数：下一次 08:00 的延迟）+ 定时签到 Worker（默认关闭，预算 8 分钟） |
+| `CheckinOutcomes.kt` | `:domain` 的 `CheckinService.AccountOutcome` → `:core` 的 `CheckinHistory.Entry` 映射 |
+| `CheckinStatsScreen.kt` / `CheckinStatsViewModel.kt` | 签到统计二级页（连续天数、近 30 天格子） |
+| `Diagnostics.kt` | 脱敏诊断包（版本 / 设备 / 账号状态 / 自动化 / 近 15 条历史） |
+| `Previews.kt` | 设置页 / 签到统计的 `@Preview` 示例状态 |
 
 命名约定：`*Tab.kt` 是 route 入口，`*Screen.kt` 纯渲染，`*Ui.kt` 是 UI 状态模型
 （不含 Compose），`*ViewModel.kt` 持状态与编排。四类之外只有 `Theme.kt`（主题）、
@@ -103,15 +117,15 @@
 | 全部 Compose 页面 | `:app` 的 `Theme.kt` 的 `WcmTheme` | 把令牌映射到 M3 色彩角色 |
 
 改色值只改 `colors.xml`，两边自动一起变；**新增一个角色则两处都要补**。
-`WcmTheme` 故意不映射 `error` 系列 —— Compose 页的出错语义直接取 `R.color.danger*`，
-改成 `colorScheme.error` 会拿到 M3 默认红，原因写在 `Theme.kt` 的类注释里。
+`WcmTheme` 自 v3.0 起把 `error` 系列映射到 `danger*` 令牌，M3 组件与业务代码同源；
+原因见 `Theme.kt` 的类注释。
 
 ## 3. 运行时结构
 
 ### 3.1 导航
 
-`MainActivity` 用 Navigation Compose + `NavigationBar`，13 条 route 注册（14 个 route 常量，
-`engage_texts/{kind}` 带一段路径参数）：
+`MainActivity` 用 Navigation Compose + `NavigationBar`，14 条 route 注册（15 个 route 常量，
+`engage_texts/{kind}` 与 `engage_task/{action}` 带路径参数）：
 
 ```
 home ─┐
@@ -120,7 +134,8 @@ gallery ┼─ 五个 Tab（saveState/restoreState，切回保留滚动与筛选
 settings ┤
 engage ─┘
         └─ galleryBrowse / browsing / postPick / imagePreview / remotePreview /
-           engage_texts/{kind} / engage_task/{action} / engage_posts（入栈子页）
+           engage_texts/{kind} / engage_task/{action} / engage_posts /
+           checkin_stats（入栈子页）
 ```
 
 五个 Tab 的 ViewModel 挂在 **Activity 作用域**，切 Tab 不丢状态；子页各用自己的
@@ -132,10 +147,11 @@ ViewModel。只有一个 Activity，只有登录页例外。
 | --- | --- |
 | 长任务 | 挂 `:core` 的 `AppScope`（`SupervisorJob + Dispatchers.IO`），不随页面销毁。ViewModel 只观察，不拥有任务 |
 | 跨组件状态 | `StateFlow`（不可变快照，整体替换）/ `SharedFlow`（一次性事件）。不写回 `MutableState` 字段 |
+| 首页整屏状态 | `HomeViewModel.uiState: StateFlow<HomeUiState>`：9 条内部流 `combine` 成一个快照（`stateIn(WhileSubscribed(5s))`），首页只订阅这一条；内部流仍保留给既有调用点 |
 | 超话快照 | `HomeViewModel.topicStates: StateFlow<Map<String, TopicState>>`，IO 写、主线程读，避免遍历时并发扩容 |
 | 抓取闸门 | `CrawlService` 单实例 + companion 里的 `GATE` / `STOP`，即使误配两个实例也不会出现两个闸门 |
 | 账号表并发 | `AccountStore` 的读改写在 `LOCK` 内；抓取设置由 `CrawlSettings.LOCK` 保护 |
-| 可测性 | 纯函数（`CrawlPlanner` / `CrawlCursor` / `CrawlProgress.reduce` / `AssetName` / `ReloginPolicy` / `CookieLife`）保持 JVM 可测，是 663 个 JVM 单测的主体；编排服务（`CheckinService` / `AutoRelogin` / `EngageService` 全链路）已补上特征测试，可测性靠**不带 Context 的窄端口**（见 [`testing.md`](testing.md)） |
+| 可测性 | 纯函数（`CrawlPlanner` / `CrawlCursor` / `CrawlProgress.reduce` / `AssetName` / `ReloginPolicy` / `CookieLife`）保持 JVM 可测，是 703 个 JVM 单测的主体；编排服务（`CheckinService` / `AutoRelogin` / `EngageService` 全链路）已补上特征测试，可测性靠**不带 Context 的窄端口**（见 [`testing.md`](testing.md)）；0.18.0 起 `:domain` 行覆盖率有 38% 底线门禁（`:app:coverageGate`） |
 
 ### 3.3 依赖注入
 
@@ -152,9 +168,11 @@ manifest 关闭 WorkManager 默认初始化，避免自定义 `HiltWorkerFactory
 `:domain` **刻意不引入 Hilt**：它只有构造函数注入，装配集中在 `:app` 的 `DomainModule`。
 好处是 `:domain` 不依赖 DI 框架，将来抽 `:feature` 或换框架不用动业务代码。
 
-`CrawlSaver` 的三个纯函数（如 `slotsForPics`）留在 `companion object`，单测调用点零改动。
+`CrawlSaver` 的纯函数（`slotsForPics`、`preDownloadDecision`、`isContentDuplicate` 等）
+留在 `companion object`，单测调用点零改动。
 
-版本：Hilt `2.51.1`、KSP `1.9.24-1.0.20`，与 Kotlin `1.9.24` 对齐。
+版本：Hilt `2.57.2`、KSP `2.2.21-2.0.5`，与 Kotlin `2.2.21` 对齐（版本统一在
+`gradle/libs.versions.toml` 维护，Compose 使用独立编译器插件，strong skipping 默认开启）。
 
 ## 4. 不变量：改动时必须保留
 

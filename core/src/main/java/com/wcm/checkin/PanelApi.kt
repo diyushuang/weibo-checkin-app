@@ -28,6 +28,36 @@ object PanelApi {
         .followSslRedirects(false)
         .build()
 
+    /**
+     * 构造同步请求（纯构造，JVM 单测直接覆盖）：URL、令牌头、防重放时间戳 + HMAC 签名、JSON 体。
+     * [sync] 与单测共用这一份，避免测试另写一套断言与实际请求脱节。
+     */
+    fun buildSyncRequest(
+        base: String,
+        token: String,
+        cookie: String,
+        uid: String,
+        name: String,
+        timestamp: Long,
+    ): Request {
+        val bodyText = JSONObject()
+            .put("cookie", cookie)
+            .put("uid", uid)
+            // 面板只在**新建**账号时才用这个昵称（老账号保留用户在面板上的自定义名），
+            // 但少了它，新账号就只能落到「手机同步账号」这种默认名。
+            .put("name", name)
+            .toString()
+        // 防重放签名：时间戳 + HMAC(令牌, "时间戳\n请求体")。老面板会忽略这两个头，
+        // 请求体与 X-Panel-Token 不变，因此未升级面板时同步照常可用。
+        return Request.Builder()
+            .url("$base/api/mobile/sync")
+            .header("X-Panel-Token", token)
+            .header(PanelSignature.HEADER_TIMESTAMP, timestamp.toString())
+            .header(PanelSignature.HEADER_SIGNATURE, PanelSignature.sign(token, timestamp, bodyText))
+            .post(bodyText.toRequestBody("application/json".toMediaType()))
+            .build()
+    }
+
     fun sync(
         panelUrl: String,
         token: String,
@@ -37,19 +67,8 @@ object PanelApi {
     ): SyncResult {
         // 地址策略收口在 PanelUrl：公网必须 https，只有内网才允许 http
         val base = PanelUrl.parse(panelUrl).base
-        val body = JSONObject()
-            .put("cookie", cookie)
-            .put("uid", uid)
-            // 面板只在**新建**账号时才用这个昵称（老账号保留用户在面板上的自定义名），
-            // 但少了它，新账号就只能落到「手机同步账号」这种默认名。
-            .put("name", name)
-            .toString()
-            .toRequestBody("application/json".toMediaType())
-        val request = Request.Builder()
-            .url("$base/api/mobile/sync")
-            .header("X-Panel-Token", token)
-            .post(body)
-            .build()
+        val timestamp = System.currentTimeMillis() / 1000
+        val request = buildSyncRequest(base, token, cookie, uid, name, timestamp)
         client.newCall(request).execute().use { resp ->
             val text = resp.body?.string() ?: "{}"
             if (resp.isRedirect) {

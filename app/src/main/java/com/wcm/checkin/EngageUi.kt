@@ -1,21 +1,26 @@
 package com.wcm.checkin
 
+import androidx.compose.runtime.Immutable
+
 /**
  * 任务页的 UI 状态。
  *
  * 纯数据、不含 Compose，便于在 ViewModel 里整体替换（架构约定：`*Ui.kt` 只放状态模型）。
  */
+@Immutable
 data class EngageAccountOption(
     val uid: String,
     val name: String,
 )
 
+@Immutable
 data class EngageTopicOption(
     val id: String,
     val name: String,
     val level: Int = 0,
 )
 
+@Immutable
 data class EngageUiState(
     val loading: Boolean = true,
     val config: EngageConfig = EngageConfig(),

@@ -16,3 +16,8 @@
 
 # 同 CheckInWorker：WorkManager 按类名反射实例化，类名进 work.db 后跨版本存活。
 -keep class com.wcm.checkin.EngageWorker { <init>(...); }
+
+# 0.18.0 新增的每日定时签到 Worker：同样按类名存进 work.db。
+# work-runtime 自带的 `-keepnames class * extends ListenableWorker` 目前能保住类名
+# （mapping 已验证），这里显式钉一条，避免依赖升级后规则变化导致旧排期恢复失败。
+-keep class com.wcm.checkin.DailyCheckinWorker { <init>(...); }

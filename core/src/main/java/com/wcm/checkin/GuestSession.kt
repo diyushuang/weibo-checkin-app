@@ -151,7 +151,10 @@ object GuestSession {
         val ctx = appCtx ?: return null
         return try {
             val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val cookie = SafePrefs.string(p, KEY_COOKIE)
+            val raw = SafePrefs.string(p, KEY_COOKIE)
+            // 与账号 cookie 同一套 Keystore 封存（SecretBox 已下沉到 :core）；
+            // 旧版本留下的明文由 openOrNull 原样返回，下次握手写盘时自动改写成密文。
+            val cookie = if (raw.isEmpty()) "" else (SecretBox.openOrNull(raw) ?: "")
             val at = SafePrefs.long(p, KEY_AT, 0L)
             if (cookie.isEmpty() || at <= 0L) null else cookie to at
         } catch (e: Exception) {
@@ -159,11 +162,32 @@ object GuestSession {
         }
     }
 
+    /**
+     * 把降级时以明文落盘的游客 cookie 重新封存（密钥恢复后由启动流程调用）。
+     *
+     * 与 [AccountStore.migrateToSealed] 同因：`sealOrPlain` 失败写明文后，下次保存
+     * 才会重新加密；若用户长期不触发握手，明文就一直留在 `wcm_guest` 里。
+     *
+     * @return true = 没有明文或重封成功；false = 重封失败（下次启动再试）
+     */
+    fun resealIfNeeded(ctx: Context): Boolean = synchronized(gate) {
+        try {
+            val p = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val raw = SafePrefs.string(p, KEY_COOKIE)
+            if (!SecretBox.needsSeal(raw)) return true
+            val sealed = SecretBox.seal(raw)
+            p.edit { putString(KEY_COOKIE, sealed) }
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     private fun saveDisk(cookie: String, at: Long) {
         val ctx = appCtx ?: return
         try {
             ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {
-                putString(KEY_COOKIE, cookie)
+                putString(KEY_COOKIE, SecretBox.sealOrPlain(ctx, cookie))
                 putLong(KEY_AT, at)
             }
         } catch (e: Exception) {

@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "wcm-checkin"
-include(":app", ":core", ":data", ":domain")
+include(":app", ":core", ":data", ":domain", ":baselineprofile")

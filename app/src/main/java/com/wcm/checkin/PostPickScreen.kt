@@ -252,6 +252,7 @@ fun FullPickPreviewDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val previewDesc = stringResource(R.string.pick_preview_desc)
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
@@ -274,7 +275,7 @@ fun FullPickPreviewDialog(
                 factory = {
                     zoom.apply {
                         setOnClickListener { onDismiss() }
-                        contentDescription = context.getString(R.string.pick_preview_desc)
+                        contentDescription = previewDesc
                     }
                 },
                 modifier = Modifier.fillMaxSize(),

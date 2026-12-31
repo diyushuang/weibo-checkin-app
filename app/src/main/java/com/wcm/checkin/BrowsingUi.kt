@@ -1,12 +1,16 @@
 package com.wcm.checkin
 
+import androidx.compose.runtime.Immutable
+
 /**
  * 浏览博主页的 UI 状态模型（帖子、缩略图、博主 chip、整页状态）。
  *
  * `BrowseThumbUi.done` 就是「这张已经抓过」的小勾来源，由 `CrawlMarks` 的快照填充。
  */
+@Immutable
 data class BrowseThumbUi(val url: String, val done: Boolean)
 
+@Immutable
 data class BrowsePostUi(
     val bid: String,
     val meta: String,
@@ -16,8 +20,10 @@ data class BrowsePostUi(
     val selected: Boolean,
 )
 
+@Immutable
 data class BrowseAuthorChipUi(val uid: String, val label: String)
 
+@Immutable
 data class BrowsingUiState(
     val title: String = "",
     val subtitle: String = "",

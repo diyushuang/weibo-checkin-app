@@ -36,12 +36,44 @@ fun SettingsTab(viewModel: SettingsViewModel) {
         if (!granted) lanPermission.launch(PERM_ACCESS_LOCAL_NETWORK)
     }
 
+    // Android 13+ 的通知权限：打开「每日定时签到」时顺手申请一次，
+    // 否则后台签到完成了也通知不出来（未授予不影响签到本身）。
+    val notifPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!granted) {
+            Toast.makeText(context, R.string.settings_notif_denied, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun requestNotifIfNeeded() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val granted = ContextCompat.checkSelfPermission(
+            context, PERM_POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) notifPermission.launch(PERM_POST_NOTIFICATIONS)
+    }
+
+    // SAF 导出 / 导入：位置由用户选（下载目录 / 网盘 / 文件管理器都可以）
+    val createConfigDoc = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri -> uri?.let(viewModel::exportConfig) }
+    val openConfigDoc = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(viewModel::importConfig) }
+    val createDiagDoc = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri -> uri?.let(viewModel::exportDiagnostics) }
+
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 is SettingsEvent.Saved -> {
                     Toast.makeText(context, R.string.settings_saved, Toast.LENGTH_SHORT).show()
                     if (event.needsLanPermission) requestLanPermissionIfNeeded()
+                }
+                is SettingsEvent.Notice -> {
+                    Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -53,13 +85,32 @@ fun SettingsTab(viewModel: SettingsViewModel) {
 
     SettingsScreen(
         state = state,
-        onUrlChange = viewModel::updateUrl,
-        onTokenChange = viewModel::updateToken,
-        onSave = viewModel::save,
-        onAutoOnOpenChange = viewModel::setAutoOnOpen,
-        onCrawlGifChange = viewModel::setCrawlGif,
-        onAutoReloginChange = viewModel::setAutoRelogin,
-    )}
+        actions = SettingsActions(
+            form = SettingsFormActions(
+                onUrlChange = viewModel::updateUrl,
+                onTokenChange = viewModel::updateToken,
+                onSave = viewModel::save,
+            ),
+            toggles = SettingsToggleActions(
+                onAutoOnOpenChange = viewModel::setAutoOnOpen,
+                onCrawlGifChange = viewModel::setCrawlGif,
+                onAutoReloginChange = viewModel::setAutoRelogin,
+                onDailyCheckinChange = { checked ->
+                    viewModel.setDailyCheckin(checked)
+                    if (checked) requestNotifIfNeeded()
+                },
+            ),
+            data = SettingsDataActions(
+                onExportConfig = { createConfigDoc.launch("wcm-config.json") },
+                onImportConfig = { openConfigDoc.launch(arrayOf("application/json", "text/plain")) },
+                onExportDiagnostics = { createDiagDoc.launch("wcm-diagnostics.txt") },
+            ),
+        ),
+    )
+}
 
 /** API 37 才存在的权限，不能引用 Build.VERSION_CODES 常量（compileSdk 36）。 */
 private const val PERM_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+
+/** API 33 才存在的通知权限，同理用字符串常量。 */
+private const val PERM_POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"

@@ -1,5 +1,7 @@
 package com.wcm.checkin
 
+import androidx.compose.runtime.Immutable
+
 /**
  * 图库浏览页的 UI 状态模型：分组方式、排序、类型筛选三个枚举 + 网格项 + 整页状态。
  *
@@ -14,8 +16,10 @@ enum class BrowseSort { NEWEST, OLDEST, NAME_ASC, SIZE_DESC, SIZE_ASC }
 
 enum class BrowseKind { ALL, STILL, GIF }
 
+@Immutable
 sealed interface BrowseItemUi {
     data class Header(val key: String, val title: String) : BrowseItemUi
+    @Immutable
     data class Cell(
         val uri: String,
         val name: String,
@@ -23,6 +27,7 @@ sealed interface BrowseItemUi {
     ) : BrowseItemUi
 }
 
+@Immutable
 data class BrowseFilterChipUi(
     val kind: BrowseKind?,
     val author: String,
@@ -30,6 +35,7 @@ data class BrowseFilterChipUi(
     val selected: Boolean,
 )
 
+@Immutable
 data class GalleryBrowseUiState(
     val title: String = "",
     val subtitle: String = "",

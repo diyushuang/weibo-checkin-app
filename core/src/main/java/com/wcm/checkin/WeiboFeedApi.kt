@@ -108,19 +108,22 @@ object WeiboFeedApi {
         // 真机实测缺 Origin/Referer/XSRF 三者时该接口直接 403，所以再留一次主页 Referer
         // 的回退——不同账号的权限/灰度不同，多试一次比让整轮互动全灭划算。
         var referer = "https://weibo.com/p/$tid"
-        var resp = WeiboHttp.client
-            .newCall(WeiboHttp.ajaxRequest(url, session.cookie, referer, xsrf))
-            .execute()
+        var resp = WeiboHttp.execute(
+            WeiboHttp.client,
+            WeiboHttp.ajaxRequest(url, session.cookie, referer, xsrf),
+            session,
+        )
         if (resp.code == 403) {
             resp.close()
             referer = "https://weibo.com/"
-            resp = WeiboHttp.client
-                .newCall(WeiboHttp.ajaxRequest(url, session.cookie, referer, xsrf))
-                .execute()
+            resp = WeiboHttp.execute(
+                WeiboHttp.client,
+                WeiboHttp.ajaxRequest(url, session.cookie, referer, xsrf),
+                session,
+            )
         }
 
         resp.use { r ->
-            session.absorb(r)
             if (!r.isSuccessful) {
                 // 432/429 是风控，不是身份问题；由上层按 identitySuspect 处理
                 throw WeiboHttp.httpFailure("超话帖子流（referer=$referer, xsrf=${xsrf.isNotEmpty()}）", r.code)

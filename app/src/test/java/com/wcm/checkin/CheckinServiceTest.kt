@@ -182,4 +182,24 @@ class CheckinServiceTest {
 
         assertTrue(thrown is CancellationException)
     }
+
+    /** 预算用尽只打一行日志并停止迭代（F-11 回归：return@forEachIndexed 会每个账号各打一遍）。 */
+    @Test
+    fun runAll_deadlineExceeded_logsOnceAndStopsIterating() = runBlocking {
+        val port = FakeAccountPort()
+        val probe = FakeProbePort(loginOk)
+        val svc = CheckinService(port, probe, FakeTopicCache())
+        val logs = ArrayList<String>()
+
+        val outcomes = svc.runAll(
+            ctx,
+            listOf(account(uid = "1"), account(uid = "2"), account(uid = "3")),
+            log = { logs.add(it) },
+            deadlineAt = 0L,
+        )
+
+        assertTrue("到点后不再开新账号", outcomes.isEmpty())
+        assertEquals("预算耗尽只提示一次", 1, logs.count { it.contains("时间预算用尽") })
+        assertEquals("一个账号都不该探活", 0, probe.calls)
+    }
 }

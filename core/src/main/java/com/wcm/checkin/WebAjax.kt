@@ -132,7 +132,7 @@ object WebAjax {
             .header("X-Requested-With", "XMLHttpRequest")
             .header("Cookie", identity)
             .build()
-        return client.newCall(req).execute().use { resp ->
+        return WeiboHttp.execute(client, req).use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 // 403 + 「请登录后使用」是登录墙；432 是风控。两者都算身份问题

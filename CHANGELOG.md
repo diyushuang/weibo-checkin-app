@@ -11,6 +11,143 @@
 
 ---
 
+## [0.18.0] - 2026-12-31 — 签到闭环：通知 + 定时签到（默认关闭）+ 签到统计 + 备份与诊断
+
+### 新增：签到闭环
+
+- **本地通知（三个渠道）**：签到结果、登录态（失效 / 临期，每个账号情况每天最多提醒一次）、
+  互动任务（熔断 / 失败 / 待确认）。Android 13+ 申请 `POST_NOTIFICATIONS`；未授予时静默跳过，
+  不影响签到主流程。
+- **每日定时签到（默认关闭）**：设置 → 业务开关「每日定时签到」，**只有用户主动打开后**才通过
+  WorkManager 排期（每天 08:00 左右，保留低电约束、**不加 `NetworkType` 约束**）。单轮预算
+  8 分钟，时间用尽时剩余账号留给「打开 App 即自动签到」接续；当天已签过不重复执行；关闭开关
+  立即取消排期，Worker 自身也复查开关。打开时会申请通知权限以告知签到结果。
+- **签到历史与统计**：每账号每日一条记录（`filesDir/checkin_history.ndjson`，追加式、last-wins、
+  超 512KB 自动压缩）；首页顶栏新增统计入口：连续签到天数、近 30 天成功 / 失败、30 格日历与
+  最近失败原因。
+- **配置导出 / 导入**：设置 → 数据与备份，用 SAF 选文件；只导白名单内非敏感设置（抓取目标、
+  抓取开关、互动任务配置、定时签到开关），**不含账号、Cookie、密码、面板令牌**；导入只写白名单键
+  并校验格式版本。
+- **脱敏诊断包导出**：版本、设备、账号状态摘要、自动化开关、最近签到历史 15 条；不含任何凭据，
+  用于替代第三方崩溃收集 SDK。
+
+### 安全
+
+- **面板同步防重放**：同步请求新增 `X-Wcm-Timestamp` 与 `X-Wcm-Signature`（HMAC-SHA256，密钥为
+  同步令牌，覆盖「时间戳 + 原始请求体」）。老面板忽略这两个头，未升级面板时同步照常可用。
+
+### 工程
+
+- **首页单一 UiState**：`HomeViewModel` 9 条内部流合并为 `uiState: StateFlow<HomeUiState>`
+  （`stateIn(WhileSubscribed(5s))`），页面只订阅这一条。
+- **Compose 预览**：接入 `ui-tooling-preview`，新增设置页 / 签到统计（浅色、深色）`@Preview`。
+- **架构门禁扩到 4 条**：`tools/arch_gate.sh` 本地与 CI 共用，覆盖 domain 不依赖 data、
+  core 不依赖上层、domain 不碰 Android UI、data/core 不碰 Compose。
+- **CI**：日常 push 也构建 release APK（R8 / 资源收缩问题不再拖到打 tag 才暴露）。
+- **测试**：新增签到历史 / 面板签名 / 配置备份 / 定时排期 / 结果映射 / 超话 fixture 契约测试，
+  单测 679 → 728（59 类）。
+
+### 修复：上线审查整改（2026-12-31）
+
+- **配置备份 / 导入的互动任务配置真正生效**：`cfg_v1` 存在 `wcm_engage` 文件，此前备份只读写
+  `wcm`，导出拿不到、导入写进没人读的键；现按归属分文件读写，坏配置不覆盖已有配置，并补
+  Store 级测试（`ConfigBackupStoreTest`）。
+- **微博接口重定向白名单**：关闭 OkHttp 自动重定向，统一 `WeiboHttp.execute` 逐跳校验
+  （仅 https + 微博域名白名单，跨 host 移除 Cookie，POST 302 降级为 GET，最多 5 跳）；
+  探活、超话、帖子流、写接口、缩略图与原图下载全部改走该校验（面板同步仍禁重定向）。
+- **加密降级自动重封**：`sealOrPlain` 降级写明文后不再被 `cookie_sealed_v1` 一次性标记挡住，
+  启动时重封账号表 / ALC 票据 / 游客 cookie，三处都成功才清掉「本机加密不可用」提示。
+- **面板同步令牌加密存放**：`panel_token` 改为 Keystore 密文（兼容历史明文、写时改密文），
+  带内存缓存避免 UI 线程重复解密。
+- **网络异常不再误报为 Cookie 失效**：首页刷新超话 / 超话清单在探活抛异常时显示真实原因并记
+  `markCheckError`，只有服务端明确 `login=false` 才判失效。
+- **手动互动执行不随 Activity 销毁中断**：立即执行 / 单项执行 / 确认发送改挂 AppScope；
+  进度与运行状态由 `EngageService` 的 StateFlow 持有，ViewModel 重建可恢复；`EngageWorker`
+  与 ViewModel 不再用 `runCatching` 吞掉取消异常。
+- **冷启动不再解析三套文案库**：`EngageViewModel` 去掉 `init` 里的 `refresh()`，进入任务页才
+  加载；`EngageStore.loadRuns` 按 runId 时间倒序只解析需要的条目。
+- **崩溃留痕（本地、脱敏）**：未捕获异常写入 `filesDir/diagnostics/crash-*.txt`（最多 3 条，
+  凭据形态抹成 `***`），随诊断包导出；诊断包顶部提示含昵称 / UID / 崩溃栈。
+- **WebView 子资源拦截**：`shouldInterceptRequest` 只放行 https + 登录域，其余返回 403 空响应。
+- **其它**：登录成功后的资料拉取与账号落库移出主线程；签到预算耗尽日志只打一次；账号表
+  cookie 加密结果按原文缓存（未变账号不再重复 Keystore 运算）；`EngageStore.clearAll()` 加锁
+  并清理全部账号的计数 / 台账 / 运行记录；`proguard-rules.pro` 显式 keep `DailyCheckinWorker`；
+  README 修正重复行并补充风险与分发说明。
+- **测试与门禁**：新增 `WeiboHttpRedirectTest` / `ConfigBackupStoreTest` / `CheckinHistoryStoreTest`
+  / `PanelApiRequestTest` / `CrashRecorderTest` 及签到汇总、降级重封、预算日志回归用例；
+  `coverageGate` 增补关键类聚合行覆盖率 ≥ 90% 门禁、`:domain` 底线提到 40%；CI 新增
+  API 34 模拟器 `connectedDebugAndroidTest` 任务；lint 重新纳入测试源码（0 errors / 0 warnings）。
+
+## [0.17.0] - 2026-12-31 — 工程优化：Kotlin 2.2 + Baseline Profile + 启动 / 存储 / 安全加固
+
+这一版不改签到、抓取、互动任务的业务语义，集中做工程与性能优化：工具链升到 Kotlin 2.2
+（K2 + Compose strong skipping），补上启动 Baseline Profile，修掉几处启动主线程开销，
+并把抓取链路最关键的三个不变式（去重判定 / 单闸门 / 迁移校验）纳入单测。
+
+### 工程：工具链与门禁
+
+- **Kotlin 1.9.24 → 2.2.21**：改用独立的 Compose 编译器插件（`org.jetbrains.kotlin.plugin.compose`），
+  默认开启 strong skipping；Compose BOM 2024.06.00 → 2025.12.01（Compose 1.10 / Material3 1.4），
+  lifecycle 2.10.0、navigation 2.9.8、activity 1.13.1、core-ktx 1.18.0、Hilt 2.57.2、
+  KSP 2.2.21-2.0.5。仍停在 `compileSdk 36`（core-ktx 1.19+ / navigation 2.10+ 要求 API 37，
+  留给下一轮 AGP 9 迁移）。
+- **引入版本目录 `gradle/libs.versions.toml`**：四个模块的依赖版本统一维护；
+  升级带出的弃用 API 全部迁移（`LocalClipboard`、`androidx.lifecycle.compose.LocalLifecycleOwner`、
+  `androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel`、`@param:ApplicationContext`），
+  Kotlin 编译告警回到 0。
+- **CI 补 lint 与并发取消**：`build-apk.yml` / `release-apk.yml` 新增 `lintDebug` 门禁；
+  日常构建按分支设置 `concurrency`，新 push 取消旧构建（发版流水线只串行不取消）。
+- **detekt 纳入 `:app`**：Composable 以外的 ViewModel / 工具函数同样受 `LongMethod` /
+  `LargeClass` / `LongParameterList` 约束；存量 8 条圈进 `core/config/detekt/baseline-app.xml`。
+- **Baseline Profile**：新增 `:baselineprofile`（`com.android.test` 采集模块），在本机
+  Android 14 模拟器上采集并提交 `baseline-prof.txt`（24,927 条规则）与
+  `startup-prof.txt`（22,277 条）；release APK 内置 `assets/dexopt/baseline.prof`。
+
+### 性能：启动、重组与存储
+
+- **启动路径减负**：`CheckInWorker.schedule` 从 `MainActivity.onCreate` 主线程挪到 `AppScope`；
+  `WcmApp` 在迁移后顺手预热 `AccountStore.load` 解析缓存，避免首页首帧在主线程做 Keystore 解密。
+- **Compose 稳定性**：首页 / 超话 / 图库 / 浏览 / 选图 / 预览 / 任务等 UI 状态模型补 `@Immutable`；
+  图库单条抓取候选列表补 `key = bid`，减少列表状态变化时的无效重组。
+- **远端缩略图磁盘缓存**：`RemoteThumb` 增加 `cacheDir/remote_thumbs/` 的 48MB LRU（按最近访问
+  时间淘汰，临时文件 + rename 原子落盘）；重启或隔一段时间再浏览时不再重拉全部小图。
+- **文案库解析缓存**：`EngageStore.loadTexts` 按 prefs 原文缓存解析结果，只有写盘变化才重新
+  解析 JSON；任务页刷新不再反复解析三套几 MB 的文案库（`writeTexts` / 迁移后同步维护缓存）。
+- **首页拆出展示逻辑**：Cookie 有效期卡映射拆到 `HomeCookiePresenter`，日志缓冲抽成线程安全的
+  `WcmLogBuffer`（首页与图库页共用，带 4 个单测），`HomeViewModel` 减负约 200 行。
+
+### 安全
+
+- **游客 cookie 同样加密落盘**：`SecretBox` 从 `:data` 下沉到 `:core`，`GuestSession` 读写
+  `wcm_guest` 时封存 / 解密；旧版明文兼容读取，下次写盘自动改写为密文。
+- **登录页 `FLAG_SECURE`**：禁止截屏与最近任务缩略图，避免短信验证码 / 账号密码通过截图泄露。
+- **http 面板风险提示**：设置页面板地址以 `http://` 开头时显示红字提示——同步请求会把含
+  `SUB` 的 Cookie 以明文 POST 到局域网，建议配置 https 反代或只在可信网络使用。
+
+### 测试
+
+- 新增 `CrawlChainTest`（12 例）：`CrawlSaver.preDownloadDecision` / `isContentDuplicate`
+  三层去重判定（钉住「Live 的 mov 与封面静图共用 picId 不得误判静图已存」回归）、
+  `CrawlService` 单闸门（并发 Busy、`runPicked` 与 `runAll` 共用同一把锁、结束后释放）、
+  `AccountStore.verifySealedMigration` 迁移校验（明文必变密文、已有密文逐字节不变、uid 集合一致）。
+- 单测 663 → **679 例 / 48 类**，0 失败；行覆盖 25.5% → **26.3%**（4,502 / 17,131）。
+
+### 修复：升级带出的 lint 问题
+
+- Compose 组合内 3 处 `LocalContext.current.getString(...)` 改为 `stringResource(...)`
+  （配置变化可被重组感知）；`app` 的 lint 关闭 test sources 分析以规避 AGP 8.13 + Kotlin 2.2
+  分析 `androidTest` 时的 Analysis API 内部异常。
+
+### 已知约束
+
+- `:baselineprofile` 生成需要 API 28+ 设备或模拟器；没有设备时 `assembleRelease` 仍可用已提交的
+  profile 产物。
+- 升级后 release APK 约 4.48 MB（较 0.16.1 约 +0.5 MB，主要来自依赖升级；Baseline Profile 编译后的
+  `baseline.prof` 约 12 KB）。
+- `EngageStore` 文案库仍存于 SharedPreferences（本轮加了内存解析缓存，未做文件存储迁移）。
+
+---
+
 ## [0.16.1] - 2026-12-29 — 网页登录修复 + Cookie 有效期显示修正
 
 这一版处理两件事：网页登录（短信验证码 / 账号密码）过程中 App 自己把登录流程打断的几处隐患，

@@ -66,7 +66,7 @@ object WeiboPostApi {
             .header("MWeibo-Pwa", "1")
             .header("Cookie", cookie)
             .build()
-        WeiboHttp.client.newCall(req).execute().use { resp ->
+        WeiboHttp.execute(WeiboHttp.client, req).use { resp ->
             if (!resp.isSuccessful) throw WeiboHttp.httpFailure("列表", resp.code)
             val payload = WeiboHttp.parseJson(resp.body?.string() ?: "{}", "列表")
             val ok = payload.optInt("ok", 0)
@@ -157,7 +157,7 @@ object WeiboPostApi {
             .header("MWeibo-Pwa", "1")
             .header("Cookie", cookie)
             .build()
-        WeiboHttp.client.newCall(req).execute().use { resp ->
+        WeiboHttp.execute(WeiboHttp.client, req).use { resp ->
             if (!resp.isSuccessful) throw WeiboHttp.httpFailure("详情", resp.code)
             val payload = WeiboHttp.parseJson(resp.body?.string() ?: "{}", "详情")
             val ok = payload.optInt("ok", 0)

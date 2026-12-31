@@ -32,7 +32,7 @@ sealed interface BrowsingEvent {
  */
 @HiltViewModel
 class BrowsingViewModel @Inject constructor(
-    @ApplicationContext private val ctx: Context,
+    @param:ApplicationContext private val ctx: Context,
     private val crawlService: CrawlService,
     /** 勾选/单帖抓取要按当前模式挑身份（游客 or 账号）。 */
     private val crawlEngine: CrawlEngine,

@@ -17,20 +17,23 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import android.content.ClipData
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 
 /**
  * 发帖台账页。
@@ -43,7 +46,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun EngagePostLogScreen(viewModel: EngageViewModel, onBack: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         viewModel.loadPostHistory()
@@ -166,7 +170,12 @@ fun EngagePostLogScreen(viewModel: EngageViewModel, onBack: () -> Unit) {
                         Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             WcmTextButton(onClick = {
-                                clipboard.setText(AnnotatedString(post.body))
+                                scope.launch {
+                                    // LocalClipboard 的写入是 suspend；ClipData 负责承载纯文本
+                                    clipboard.setClipEntry(
+                                        ClipEntry(ClipData.newPlainText("weibo-post", post.body))
+                                    )
+                                }
                             }) { Text(stringResource(R.string.engage_posts_copy)) }
 
                             if (post.remoteId.isNotEmpty()) {

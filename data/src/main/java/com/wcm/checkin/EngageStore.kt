@@ -32,6 +32,18 @@ class EngageStore(context: Context) : EngageConfigPort, EngageRunPort {
     private val textPrefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_TEXTS, Context.MODE_PRIVATE)
 
+    /**
+     * 文案库解析缓存（kind → (原始 JSON, 解析结果)）。
+     *
+     * 单库 2000 条时一次 JSON 解析并不便宜，而任务页每次 refresh 会把三套库
+     * 各读一遍（进页 / 执行后 / 增删改后），预览构建还会再取一次。按原文做一层
+     * 与 [AccountStore.load] 同款缓存：prefs 原文没变就直接复用，只有真正写盘
+     * 之后原文变了才重新解析。所有读写都在 [LOCK] 内。
+     */
+    private data class TextCacheEntry(val raw: String?, val texts: List<EngageText>)
+
+    private val textCache = HashMap<TextKind, TextCacheEntry>()
+
     // ---------- 配置与文案 ----------
 
     override fun loadConfig(): EngageConfig =
@@ -43,7 +55,12 @@ class EngageStore(context: Context) : EngageConfigPort, EngageRunPort {
 
     override fun loadTexts(kind: TextKind): List<EngageText> = synchronized(LOCK) {
         ensureTextsMigrated()
-        EngageCodec.textsFromJson(textPrefs.getString(keyTexts(kind), null))
+        val raw = textPrefs.getString(keyTexts(kind), null)
+        val cached = textCache[kind]
+        if (cached != null && cached.raw == raw) return@synchronized cached.texts
+        val parsed = EngageCodec.textsFromJson(raw)
+        textCache[kind] = TextCacheEntry(raw, parsed)
+        parsed
     }
 
     override fun saveTexts(kind: TextKind, texts: List<EngageText>) = synchronized(LOCK) {
@@ -59,7 +76,9 @@ class EngageStore(context: Context) : EngageConfigPort, EngageRunPort {
     private fun writeTexts(kind: TextKind, texts: List<EngageText>) {
         val sameKind = texts.filter { it.kind == kind }
         val capped = if (sameKind.size <= MAX_TEXTS) sameKind else sameKind.takeLast(MAX_TEXTS)
-        textPrefs.edit().putString(keyTexts(kind), EngageCodec.textsToJson(capped)).apply()
+        val json = EngageCodec.textsToJson(capped)
+        textPrefs.edit().putString(keyTexts(kind), json).apply()
+        textCache[kind] = TextCacheEntry(json, capped)
     }
 
     override fun appendTexts(kind: TextKind, newTexts: List<EngageText>): List<EngageText> =
@@ -166,6 +185,8 @@ class EngageStore(context: Context) : EngageConfigPort, EngageRunPort {
         incoming.forEach { (kind, json) -> editor.putString(keyTexts(kind), json) }
         val written = editor.putBoolean(KEY_TEXTS_SPLIT, true).commit()
         if (!written) return // 落盘失败：老键原样留着，下次重试
+        // 迁移直接写了新文件（绕过 writeTexts），清掉缓存避免读到迁移前的旧值
+        textCache.clear()
 
         prefs.edit()
             .remove(keyTexts(TextKind.POST))
@@ -269,11 +290,21 @@ class EngageStore(context: Context) : EngageConfigPort, EngageRunPort {
 
     override fun loadRuns(uid: String, limit: Int): List<EngageRun> {
         val prefix = "${RUN_PREFIX}${uid}_"
-        val runs = prefs.all.entries
-            .filter { it.key.startsWith(prefix) && it.value is String }
-            .mapNotNull { EngageCodec.runFromJson(it.value as String) }
-        return runs.sortedByDescending { it.startedAt }.take(limit)
+        // runKey 的 runId 是 "r<startedAt>"（见 EngageService）：先按 key 里的时间倒序取前 limit 个，
+        // 再只解析这几条。此前每次都把该账号全部运行记录（含 records 与 logs）整段解析一遍。
+        val keys = prefs.all.keys
+            .filter { it.startsWith(prefix) }
+            .sortedByDescending { key -> runStartedAtOf(key.removePrefix(prefix)) }
+            .take(limit.coerceAtLeast(0))
+        return keys
+            .mapNotNull { key -> prefs.getString(key, null)?.let { EngageCodec.runFromJson(it) } }
+            .sortedByDescending { it.startedAt }
+            .take(limit)
     }
+
+    /** 从 runId（`r<epochMs>`）里取开始时刻；老格式/异常 key 返回 0（排到最后）。 */
+    private fun runStartedAtOf(runId: String): Long =
+        runId.removePrefix("r").toLongOrNull() ?: 0L
 
     // ---------- 发帖台账 ----------
 
@@ -345,11 +376,19 @@ class EngageStore(context: Context) : EngageConfigPort, EngageRunPort {
         }
     }
 
-    override fun clearAll() {
+    override fun clearAll() = synchronized(LOCK) {
         // 文案在新文件里：两个文件都要清，否则「清除任务数据」后文案会原地复活。
         // 连拆分标记一起清掉，下次读取会重新走一遍迁移（此时源数据已空，结果是三套空库）。
         textPrefs.edit().clear().commit()
-        prefs.edit()
+        textCache.clear()
+        // 配置 + 所有账号的当日计数 / 发帖台账 / 运行记录一并清掉：此前只清配置与文案，
+        // 其它账号的孤儿键会永久残留，重新建任务后又被读出来。
+        val editor = prefs.edit()
+        val prefixes = listOf(COUNTER_PREFIX, POST_PREFIX, RUN_PREFIX)
+        prefs.all.keys
+            .filter { key -> prefixes.any { key.startsWith(it) } }
+            .forEach { editor.remove(it) }
+        editor
             .remove(KEY_CFG)
             .remove(keyTexts(TextKind.POST))
             .remove(keyTexts(TextKind.COMMENT))

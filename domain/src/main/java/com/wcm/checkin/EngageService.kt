@@ -1,7 +1,11 @@
 package com.wcm.checkin
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 
@@ -122,26 +126,36 @@ class EngageService(
     private val gate = Mutex()
 
     /**
-     * 实时进度接收方（界面用）。
+     * 实时进度（界面用）。
      *
-     * 用可变回调而不是构造参数注入：`EngageService` 是 `@Singleton`，由
-     * `DomainModule` 装配，而观察方是随 Activity 生灭的 ViewModel。把回调做成
-     * 可替换字段，ViewModel 重建时重新挂上即可，不用改组合根、也不会因为
-     * 旧 ViewModel 被回收而让整个服务不可用。
-     *
-     * 回调在 IO 线程触发；实现方必须自己保证线程安全（`MutableStateFlow.update` 满足）。
+     * 用 [StateFlow] 而不是可变回调：服务是 `@Singleton`，执行可能长于 Activity
+     * （手动执行挂 AppScope）；ViewModel 重建后订阅即可拿到最新一帧，也不会出现
+     * 「第二个实例把回调抢走」的问题。
      */
-    @Volatile
-    var onProgress: ((EngageProgress) -> Unit)? = null
+    private val _progress = MutableStateFlow<EngageProgress?>(null)
+    val progress: StateFlow<EngageProgress?> = _progress.asStateFlow()
 
     private fun report(progress: EngageProgress) {
         // 进度是纯展示，绝不能让它的异常打断真正的一轮
-        runCatching { onProgress?.invoke(progress) }
+        _progress.value = progress
     }
 
+    private val _running = MutableStateFlow(false)
+
+    /** 是否有一轮在跑（界面禁用按钮用；以闸门内的真实状态为准）。 */
+    val running: StateFlow<Boolean> = _running.asStateFlow()
+
     /** 正在跑（供界面禁用按钮，避免误以为可以并发补跑）。 */
+    val isRunning: Boolean get() = _running.value
+
+    /** 最近一次 [run] 的结果（含被拒绝/异常）；ViewModel 在 running 由 true 变 false 时读取。 */
     @Volatile
-    var isRunning: Boolean = false
+    var lastOutcome: EngageOutcome? = null
+        private set
+
+    /** 最近一次 [publishConfirmed] 的结果。 */
+    @Volatile
+    var lastPublishOutcome: PublishOutcome? = null
         private set
 
     /**
@@ -161,15 +175,26 @@ class EngageService(
         only: Set<EngageAction> = emptySet(),
     ): EngageOutcome {
         if (!gate.tryLock()) {
+            lastPublishOutcome = null
             reportBlocked("已有任务在运行")
-            return EngageOutcome(blockedReason = "已有任务在运行")
+            return EngageOutcome(blockedReason = "已有任务在运行").also { lastOutcome = it }
         }
-        isRunning = true
+        lastPublishOutcome = null
+        _running.value = true
         try {
-            // 必须切 IO：调用方可能是 viewModelScope（默认 Main.immediate）。
-            return withContext(Dispatchers.IO) { runInternal(background, budgetCapMs, only) }
+            // 必须切 IO：调用方可能是主线程调度器（默认 Main.immediate）。
+            val outcome = withContext(Dispatchers.IO) { runInternal(background, budgetCapMs, only) }
+            lastOutcome = outcome
+            return outcome
+        } catch (e: CancellationException) {
+            lastOutcome = EngageOutcome(blockedReason = "已取消")
+            throw e
+        } catch (e: Exception) {
+            // 结果留给界面（running 由 true 变 false 时读取）；调用方无需再包一层 runCatching
+            lastOutcome = EngageOutcome(blockedReason = "执行异常：${e.message.orEmpty().take(80)}")
+            throw e
         } finally {
-            isRunning = false
+            _running.value = false
             gate.unlock()
         }
     }
@@ -192,12 +217,24 @@ class EngageService(
      * 已经组好并落盘的那一份——用户在界面上看到的，就是真正发出去的。
      */
     suspend fun publishConfirmed(uid: String, day: String, postId: String): PublishOutcome {
-        if (!gate.tryLock()) return PublishOutcome(blockedReason = "已有任务在运行")
-        isRunning = true
+        if (!gate.tryLock()) {
+            lastOutcome = null
+            return PublishOutcome(blockedReason = "已有任务在运行").also { lastPublishOutcome = it }
+        }
+        lastOutcome = null
+        _running.value = true
         try {
-            return withContext(Dispatchers.IO) { publishInternal(uid, day, postId) }
+            val outcome = withContext(Dispatchers.IO) { publishInternal(uid, day, postId) }
+            lastPublishOutcome = outcome
+            return outcome
+        } catch (e: CancellationException) {
+            lastPublishOutcome = PublishOutcome(blockedReason = "已取消")
+            throw e
+        } catch (e: Exception) {
+            lastPublishOutcome = PublishOutcome(blockedReason = "发送异常：${e.message.orEmpty().take(80)}")
+            throw e
         } finally {
-            isRunning = false
+            _running.value = false
             gate.unlock()
         }
     }

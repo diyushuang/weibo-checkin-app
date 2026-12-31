@@ -1,0 +1,32 @@
+{
+  "ok": 1,
+  "data": {
+    "cardlistInfo": { "since_id": "P3", "title": "我的超话" },
+    "cards": [
+      {
+        "card_type": 11,
+        "card_group": [
+          {
+            "card_type": 8,
+            "title_sub": "样例超话A",
+            "desc1": "Lv.8",
+            "desc2": "今日热度上升",
+            "scheme": "sinaweibo://pageinfo?containerid=100808aaa000111&luicode=10000011",
+            "buttons": [{ "name": "签到", "scheme": "/api/container/checkin?containerid=100808aaa000111" }]
+          },
+          {
+            "card_type": 11,
+            "title_sub": "非超话卡应被忽略"
+          },
+          {
+            "card_type": 8,
+            "title_sub": "样例超话B",
+            "desc1": "Lv.3",
+            "scheme": "https://m.weibo.cn/p/100808bbb222333/super_index",
+            "buttons": [{ "name": "已签", "scheme": "/x" }]
+          }
+        ]
+      }
+    ]
+  }
+}

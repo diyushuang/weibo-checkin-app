@@ -5,8 +5,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.widget.TextView
 import android.widget.Toast
@@ -79,6 +81,12 @@ class LoginWebViewActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // 登录页会显示短信验证码 / 账号密码：禁止截屏与最近任务缩略图，
+        // 避免验证码通过系统截图或任务切换界面泄露。
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE,
+        )
         binding = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(binding.root)
         webView = binding.webView
@@ -129,6 +137,30 @@ class LoginWebViewActivity : AppCompatActivity() {
                 view: WebView,
                 request: WebResourceRequest,
             ): Boolean = blockNavigation(view, request.url)
+
+            /**
+             * 子资源（图片 / 脚本 / XHR / iframe 内资源）不走 shouldOverrideUrlLoading，
+             * 必须在这里拦：只放行 https + 登录域（微博域与新浪护照域），其余一律空响应。
+             * 导航白名单只约束了页面本身，不拦子资源的话第三方域仍能在登录页里被加载。
+             */
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest,
+            ): WebResourceResponse? {
+                val uri = request.url ?: return null
+                val scheme = uri.scheme?.lowercase().orEmpty()
+                if (scheme != "http" && scheme != "https") return null
+                val host = uri.host?.lowercase().orEmpty()
+                if (scheme == "https" && WeiboHttp.isLoginHost(host)) return null
+                return WebResourceResponse(
+                    "text/plain",
+                    "utf-8",
+                    403,
+                    "Forbidden",
+                    emptyMap(),
+                    java.io.ByteArrayInputStream(ByteArray(0)),
+                )
+            }
 
             // API 21–23 仍会走这个重载
             @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
@@ -290,17 +322,19 @@ class LoginWebViewActivity : AppCompatActivity() {
         busy = true
         setStatus(getString(R.string.login_found_verifying))
         CookieManager.getInstance().flush()
+        // CookieManager 在主线程读：先把 ALC 候选取出来，再进 IO 做探活与落库。
+        // ALC 单独从常见 ALC 域采集（短信的 ALC 常在 .passport.weibo.com，
+        // 密码的 ALC 常在 login.sina.com.cn）；已有 ALC 时不覆盖（手动填的可能更新）。
+        val alc = runCatching { probeAlc(verify.cookie) }.getOrDefault("")
 
         lifecycleScope.launch {
-            val profile = withContext(Dispatchers.IO) {
-                WeiboAuthApi.fetchProfile(verify.cookie, verify.uid)
-            }
-            val uid = profile.second.ifEmpty { verify.uid }
-            busy = false
-            if (isFinishing || isDestroyed) return@launch
-            when {
-                uid.isNotEmpty() -> {
-                    finished = true
+            // 资料拉取 + 账号落库全部在 IO：upsert / saveReloginState / setAlcAt 会做
+            // Keystore 加解密与 prefs 写盘，留在主线程会在登录成功瞬间掉帧（StrictMode 违规）。
+            val saved = withContext(Dispatchers.IO) {
+                val profile = WeiboAuthApi.fetchProfile(verify.cookie, verify.uid)
+                val uid = profile.second.ifEmpty { verify.uid }
+                var savedName = ""
+                if (uid.isNotEmpty()) {
                     val name = profile.first.ifEmpty { AccountStore.placeholderName(uid) }
                     val now = System.currentTimeMillis()
                     val loginAt = verify.loginAt.takeIf { it > 0L } ?: now
@@ -321,17 +355,27 @@ class LoginWebViewActivity : AppCompatActivity() {
                         )
                     )
                     AccountStore.saveReloginState(this@LoginWebViewActivity, uid, ReloginPolicy.State())
-                    Toast.makeText(this@LoginWebViewActivity, getString(R.string.login_added_fmt, name), Toast.LENGTH_SHORT).show()
-                    // ALC 单独从常见 ALC 域采集（短信的 ALC 常在 .passport.weibo.com，
-                    // 密码的 ALC 常在 login.sina.com.cn）。新 Cookie 没带 ALC 时 upsert 已保留旧 alcAt；
-                    // 已有 ALC 时不覆盖（手动填的可能更新）。
-                    runCatching {
-                        val alc = probeAlc(verify.cookie)
-                        if (alc.isNotEmpty() && !AlcVault.has(this@LoginWebViewActivity, uid)) {
+                    savedName = name
+                    if (alc.isNotEmpty() && !AlcVault.has(this@LoginWebViewActivity, uid)) {
+                        runCatching {
                             AlcVault.save(this@LoginWebViewActivity, uid, alc)
                             AccountStore.setAlcAt(this@LoginWebViewActivity, uid, now)
                         }
                     }
+                }
+                uid to savedName
+            }
+            val (uid, name) = saved
+            busy = false
+            if (isFinishing || isDestroyed) return@launch
+            when {
+                uid.isNotEmpty() -> {
+                    finished = true
+                    Toast.makeText(
+                        this@LoginWebViewActivity,
+                        getString(R.string.login_added_fmt, name.ifEmpty { AccountStore.placeholderName(uid) }),
+                        Toast.LENGTH_SHORT,
+                    ).show()
                     // 会话已复制进账号表，WebView 明文 cookie 库立刻清理。
                     CookieManager.getInstance().removeAllCookies {
                         CookieManager.getInstance().flush()
@@ -344,7 +388,6 @@ class LoginWebViewActivity : AppCompatActivity() {
                     handler.postDelayed(::pollLogin, POLL_MS)
                 }
                 else -> {
-                    busy = false
                     setStatus(getString(R.string.login_uid_missing_retry))
                 }
             }

@@ -1,5 +1,7 @@
 package com.wcm.checkin
 
+import androidx.compose.runtime.Immutable
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +31,7 @@ import androidx.compose.ui.unit.dp
  */
 enum class PillTone { OK, WARN, DANGER, NEUTRAL }
 
+@Immutable
 data class CookieRowUi(
     val name: String,
     val danger: Boolean,
@@ -37,6 +40,7 @@ data class CookieRowUi(
     val pillTone: PillTone,
 )
 
+@Immutable
 data class CookieCardUi(
     val pillText: String = "",
     val pillTone: PillTone = PillTone.NEUTRAL,

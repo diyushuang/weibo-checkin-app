@@ -24,6 +24,9 @@ complexity:
     active: true
     # 100 行 ≈ 拆分后最大真实函数（73 行）的 1.4 倍；原 runInternal 会超 6 倍
     threshold: 100
+    # :app 纳入检查后，Composable 的「长」是声明式 UI 的自然展开，不是线性流程；
+    # 只对非 @Composable 的 ViewModel / 工具函数生效。
+    ignoreAnnotated: ['Composable']
   LargeClass:
     active: true
     # 类主体 650 行；EngageService（编排聚合根）约 540 行贴着这条线的存在

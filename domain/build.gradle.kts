@@ -1,8 +1,8 @@
 plugins {
-    id("com.android.library")
-    id("org.jetbrains.kotlin.android")
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.android)
     // 结构复杂度门禁：只跑三条规则，配置共享见 core/config/detekt/detekt.yml
-    id("io.gitlab.arturbosch.detekt")
+    alias(libs.plugins.detekt)
 }
 
 detekt {
@@ -28,8 +28,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
+    // KGP 2.2：kotlinOptions 已废弃，统一迁到 compilerOptions DSL
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
     lint {
         // NewApi 是硬错误：用了高于 minSdk 的 API 一律构建期拦下。
@@ -50,14 +53,14 @@ dependencies {
     // 实现由 :data 提供、在 :app 的 DomainModule 里注入。
     // 一旦有人把那条依赖加回来，依赖倒置就等于没做 —— CI 里有一道 grep 门禁盯着
     // （门禁匹配的是「对 :data 的 project 声明」，所以本注释刻意不写出那串字面量）。
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    coreLibraryDesugaring(libs.desugar)
 
-    implementation("androidx.core:core-ktx:1.15.0")
+    implementation(libs.androidx.core.ktx)
     // 版本钉：core-ktx 会传递 lifecycle-runtime 2.6.2 / profileinstaller 1.3.1，
     // 显式声明把它们抬到与 app 对齐的版本（2.8.7 / 1.4.0）。删掉后仍会以传递依赖
     // 进 APK，只是版本退回老版 —— 不要因为「搜不到引用」就删。
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("androidx.profileinstaller:profileinstaller:1.4.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.profileinstaller)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.okhttp)
 }

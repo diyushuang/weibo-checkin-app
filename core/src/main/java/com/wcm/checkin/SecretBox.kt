@@ -234,4 +234,27 @@ object AlcVault {
     fun clear(ctx: Context, uid: String) {
         prefs(ctx).edit { remove(KEY_PREFIX + uid) }
     }
+
+    /**
+     * 把降级时以明文写入的 ALC 票据重新封存（密钥恢复后由启动流程调用）。
+     *
+     * @return true = 没有需要重封的条目或全部重封成功；false = 仍有明文残留（下次启动再试）
+     */
+    fun resealIfNeeded(ctx: Context): Boolean = try {
+        val p = prefs(ctx)
+        val plain = p.all.entries
+            .filter { it.key.startsWith(KEY_PREFIX) && it.value is String }
+            .map { it.key to (it.value as String) }
+            .filter { SecretBox.needsSeal(it.second) }
+        if (plain.isEmpty()) {
+            true
+        } else {
+            val sealed = plain.associate { (k, v) -> k to SecretBox.seal(v) }
+            p.edit { sealed.forEach { (k, v) -> putString(k, v) } }
+            true
+        }
+    } catch (e: Exception) {
+        Log.w("SecretBox", "ALC 票据重封失败：${e.javaClass.simpleName}")
+        false
+    }
 }

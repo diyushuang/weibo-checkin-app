@@ -1,5 +1,7 @@
 package com.wcm.checkin
 
+import androidx.compose.runtime.Immutable
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,12 +29,14 @@ import androidx.compose.ui.unit.dp
  * 单账号的超话清单与补签对话框：列出该账号关注的全部超话并逐条标已签/待签，
  * 勾选漏签的一键补签，「查看全部」跳到超话页。
  */
+@Immutable
 data class TopicChoiceUi(
     val key: String,
     val name: String,
     val done: Boolean,
 )
 
+@Immutable
 data class TopicsDialogUi(
     val uid: String,
     val st: String?,

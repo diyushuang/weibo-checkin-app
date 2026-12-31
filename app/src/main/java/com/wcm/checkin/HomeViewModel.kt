@@ -1,5 +1,7 @@
 package com.wcm.checkin
 
+import androidx.compose.runtime.Immutable
+
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -14,9 +16,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -25,6 +30,7 @@ import java.util.Date
 import kotlin.random.Random
 
 /** 各账号最近一次超话状态（key = uid）。 */
+@Immutable
 data class TopicState(
     val topics: List<WeiboTopicApi.Topic> = emptyList(),
     val atMs: Long = 0L,
@@ -50,15 +56,36 @@ class HomeTopicStates {
     }
 }
 
+@Immutable
 data class HomeHeaderUi(
     val greeting: String = "",
     val today: String = "",
     val accountsTitle: String = "",
 )
 
+@Immutable
 data class HomeRunUi(
     val busy: Boolean = false,
     val syncing: Boolean = false,
+)
+
+/**
+ * 首页整屏状态：把原先 9 条独立流收成一个不可变快照。
+ *
+ * 各字段语义与各自的 `*Ui` 一致；页面只订阅这一条（见 [HomeViewModel.uiState]），
+ * 避免「账号已更新、Hero 还是上一帧」的半帧不一致，也把订阅数从 9 降到 1。
+ */
+@Immutable
+data class HomeUiState(
+    val hero: HomeHeroUiState = HomeHeroUiState(),
+    val accounts: List<AccountRowUi> = emptyList(),
+    val cookie: CookieCardUi = CookieCardUi(),
+    val log: LogCardUi = LogCardUi(),
+    val header: HomeHeaderUi = HomeHeaderUi(),
+    val run: HomeRunUi = HomeRunUi(),
+    val badge: Int? = null,
+    val topicsDialog: TopicsDialogUi? = null,
+    val reloginDialog: ReloginDialogUi? = null,
 )
 
 sealed interface HomeEvent {
@@ -76,7 +103,7 @@ sealed interface HomeEvent {
  */
 @HiltViewModel
 class HomeViewModel @Inject constructor(
-    @ApplicationContext private val ctx: Context,
+    @param:ApplicationContext private val ctx: Context,
     private val crawlService: CrawlService,
     /** 签到编排（首页「立即签到」与补签共用）。 */
     private val checkinService: CheckinService,
@@ -116,6 +143,26 @@ class HomeViewModel @Inject constructor(
     private val _events = MutableSharedFlow<HomeEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<HomeEvent> = _events.asSharedFlow()
 
+    /**
+     * 整屏单一状态（页面只订阅这一条）。
+     *
+     * `WhileSubscribed(5_000)`：页面退到后台 / 切走 5 秒后停止 combine，
+     * 不再为不可见的界面反复拼快照；回到页面立即恢复（上游都是 StateFlow，有最新值）。
+     */
+    val uiState: StateFlow<HomeUiState> = combine(
+        combine(_hero, _accounts, _cookie, _log, _header) { hero, accounts, cookie, log, header ->
+            HomeUiState(hero = hero, accounts = accounts, cookie = cookie, log = log, header = header)
+        },
+        _run, _badge, _topicsDialog, _reloginDialog,
+    ) { base, run, badge, topicsDialog, reloginDialog ->
+        base.copy(
+            run = run,
+            badge = badge,
+            topicsDialog = topicsDialog,
+            reloginDialog = reloginDialog,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+
     @Volatile var autoHandled = false
     @Volatile var topicsAutoHandled = false
     @Volatile var busy = false
@@ -125,7 +172,7 @@ class HomeViewModel @Inject constructor(
     @Volatile var nameBackfillFor = ""
     @Volatile var busySyncing = false
 
-    val logLines = ArrayDeque<String>()
+    private val logBuffer = WcmLogBuffer()
 
     private var logExpanded = false
     private var pendingAutoRefresh = false
@@ -140,10 +187,6 @@ class HomeViewModel @Inject constructor(
         ThreadLocal.withInitial { CstTime.newFormat("HH:mm:ss") }
     private val stampFmt: ThreadLocal<SimpleDateFormat> =
         ThreadLocal.withInitial { CstTime.newFormat("M月d日 HH:mm") }
-
-    companion object {
-        private const val LOG_MAX_LINES = 500
-    }
 
     fun setTopicState(uid: String, state: TopicState) {
         topicStore.set(uid, state)
@@ -253,127 +296,8 @@ class HomeViewModel @Inject constructor(
     // ========================= Cookie 卡 =========================
 
     private fun renderCookieValidity(accounts: List<Account>, panelReady: Boolean) {
-        val hint = ctx.getString(
-            if (panelReady) R.string.sync_card_hint else R.string.sync_card_hint_off,
-        )
-        if (accounts.isEmpty()) {
-            _cookie.value = CookieCardUi(
-                pillText = ctx.getString(R.string.sync_pill_unknown),
-                pillTone = PillTone.NEUTRAL,
-                hint = hint,
-                showConfig = !panelReady,
-                emptyText = ctx.getString(R.string.sync_empty),
-                rows = emptyList(),
-            )
-            return
-        }
-
-        val now = System.currentTimeMillis()
-        val rows = accounts
-            .map { it to CookieLife.describe(it, now) }
-            .sortedBy { (acc, life) ->
-                when {
-                    acc.cookieDead -> 0
-                    life.state == CookieLife.State.EXPIRED -> 1
-                    life.state == CookieLife.State.EXPIRING -> 2
-                    !life.known -> 3
-                    else -> 4
-                }
-            }
-        val dead = rows.count { it.first.cookieDead }
-        val expired = rows.count { !it.first.cookieDead && it.second.state == CookieLife.State.EXPIRED }
-        val expiring = rows.count { !it.first.cookieDead && it.second.state == CookieLife.State.EXPIRING }
-        val unsynced = rows.count { !it.first.cookieDead && !it.second.known }
-
-        val (pillText, pillTone) = when {
-            !panelReady -> ctx.getString(R.string.sync_pill_off) to PillTone.NEUTRAL
-            dead > 0 -> ctx.getString(R.string.sync_pill_dead_fmt, dead) to PillTone.DANGER
-            expired > 0 -> ctx.getString(R.string.sync_pill_expired_fmt, expired) to PillTone.DANGER
-            expiring > 0 -> ctx.getString(R.string.sync_pill_warn_fmt, expiring) to PillTone.DANGER
-            unsynced == accounts.size -> ctx.getString(R.string.sync_pill_unknown) to PillTone.NEUTRAL
-            unsynced > 0 -> ctx.getString(R.string.sync_pill_unsynced_fmt, unsynced) to PillTone.WARN
-            else -> ctx.getString(R.string.sync_pill_ok) to PillTone.OK
-        }
-
-        _cookie.value = CookieCardUi(
-            pillText = pillText,
-            pillTone = pillTone,
-            hint = hint,
-            showConfig = !panelReady,
-            emptyText = "",
-            rows = rows.map { (acc, life) ->
-                val danger = acc.cookieDead || life.alert
-                val expiryText = if (acc.cookieDead) {
-                    ctx.getString(R.string.cookie_dead_hint)
-                } else {
-                    val base = expiryLine(life, panelReady)
-                    if (acc.cookieLastError.isNotEmpty()) {
-                        base + "\n" + ctx.getString(R.string.cookie_last_error_fmt, acc.cookieLastError)
-                    } else {
-                        base
-                    }
-                }
-                val (label, tone) = when {
-                    acc.cookieDead -> ctx.getString(R.string.cookie_dead_pill) to PillTone.DANGER
-                    life.state == CookieLife.State.EXPIRED ->
-                        ctx.getString(R.string.cookie_expired) to PillTone.DANGER
-                    life.state == CookieLife.State.EXPIRING ->
-                        cookieLeftLabel(life) to PillTone.DANGER
-                    life.state == CookieLife.State.OK -> cookieLeftLabel(life) to PillTone.OK
-                    else -> ctx.getString(R.string.cookie_unsynced) to PillTone.NEUTRAL
-                }
-                CookieRowUi(
-                    name = displayName(acc),
-                    danger = danger,
-                    expiryText = expiryText,
-                    pillText = label,
-                    pillTone = tone,
-                )
-            },
-        )
-    }
-
-    private fun cookieLeftLabel(life: CookieLife.View): String {
-        val days = life.daysLeft ?: return ctx.getString(R.string.cookie_unsynced)
-        return when {
-            days <= -1 -> ctx.getString(R.string.cookie_expired_days_fmt, -days.toInt())
-            days <= 0 -> ctx.getString(R.string.cookie_expired)
-            days < 1 -> ctx.getString(R.string.cookie_left_today)
-            else -> ctx.getString(R.string.cookie_left_days_fmt, life.daysLeftRounded)
-        }
-    }
-
-    private fun expiryLine(life: CookieLife.View, panelReady: Boolean): String {
-        if (!life.known) {
-            return ctx.getString(
-                if (panelReady) R.string.cookie_unknown_hint else R.string.cookie_unknown_hint_off,
-            )
-        }
-        val login = if (life.loginAt > 0L) {
-            ctx.getString(R.string.cookie_issued_at_fmt, formatStamp(life.loginAt))
-        } else {
-            ctx.getString(R.string.cookie_login_unknown)
-        }
-        val sync = if (life.syncedAt > 0L) {
-            ctx.getString(R.string.cookie_synced_at_fmt, formatStamp(life.syncedAt))
-        } else {
-            ctx.getString(R.string.cookie_never_synced)
-        }
-        val server = if (life.serverExpiresAt > 0L) {
-            ctx.getString(R.string.cookie_server_expiry_fmt, formatStamp(life.serverExpiresAt))
-        } else {
-            ctx.getString(R.string.cookie_server_expiry_unknown)
-        }
-        // 判定口径已改为「服务端声明优先」，此时再并列显示经验推算值会自相矛盾
-        // （剩余 30 天，却写「推算到期 11/24」）。只在服务端到期未知时才展示推算值。
-        val estimated = if (life.serverExpiresAt > 0L) {
-            ""
-        } else {
-            " · " + ctx.getString(R.string.cookie_estimated_expiry_fmt, formatStamp(life.estimatedAt))
-        }
-        val legacy = if (life.fromPanel) "\n" + ctx.getString(R.string.cookie_legacy_anchor_note) else ""
-        val base = "$login · $sync\n$server$estimated$legacy"
-        return if (life.alert) base + "\n" + ctx.getString(R.string.cookie_renew_hint) else base
+        // 纯展示映射（排序 / 汇总 / 文案）已拆到 HomeCookiePresenter，便于独立调整
+        _cookie.value = HomeCookiePresenter.build(ctx, accounts, panelReady)
     }
 
     // ========================= Hero / 账号行 =========================
@@ -481,8 +405,10 @@ class HomeViewModel @Inject constructor(
             AccountStatusHead.Head.Idle -> ctx.getString(R.string.home_status_idle)
         }
         val tone = when {
-            loaded && st != null && st.done >= st.total -> AvatarTone.OK
-            loaded && st != null && st.done < st.total -> AvatarTone.WARN
+            // loaded 本身已含 st != null，这里先收窄 st 再判进度，避免恒真判断
+            st == null -> AvatarTone.BRAND
+            loaded && st.done >= st.total -> AvatarTone.OK
+            loaded && st.done < st.total -> AvatarTone.WARN
             else -> AvatarTone.BRAND
         }
         return AccountRowUi(
@@ -499,19 +425,15 @@ class HomeViewModel @Inject constructor(
     // ========================= 日志 =========================
 
     fun log(line: String) {
-        synchronized(logLines) {
-            logLines.addLast(line)
-            while (logLines.size > LOG_MAX_LINES) logLines.removeFirst()
-        }
+        logBuffer.add(line)
         pushLogState()
     }
 
     private fun pushLogState() {
-        val lines = synchronized(logLines) { logLines.toList() }
         _log.value = LogCardUi(
             expanded = logExpanded,
-            lines = lines,
-            summary = lines.lastOrNull { it.isNotBlank() } ?: ctx.getString(R.string.log_empty),
+            lines = logBuffer.snapshot(),
+            summary = logBuffer.lastNonBlank() ?: ctx.getString(R.string.log_empty),
         )
     }
 
@@ -731,23 +653,35 @@ class HomeViewModel @Inject constructor(
                 accounts.forEachIndexed { index, acc ->
                     if (index > 0) delay(800)
                     val label = acc.name.ifEmpty { acc.uid }
-                    val verify = try {
-                        WeiboAuthApi.verify(acc.cookie)
+                    val verifyOutcome = try {
+                        Result.success(WeiboAuthApi.verify(acc.cookie))
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
-                        null
+                        Result.failure(e)
                     }
+                    val verify = verifyOutcome.getOrNull()
                     if (verify == null || !verify.login) {
-                        if (verify != null) AccountStore.markDead(ctx, acc.uid)
+                        // 区分「服务端明确判未登录」与「探活本身失败（断网/超时/风控）」：
+                        // 后者报成 Cookie 失效会让用户以为掉登录而重复扫码，真正原因被掩盖。
+                        val reason = if (verify != null) {
+                            AccountStore.markDead(ctx, acc.uid)
+                            ctx.getString(R.string.home_cookie_dead)
+                        } else {
+                            val why = verifyOutcome.exceptionOrNull()?.message ?: "网络异常"
+                            ctx.getString(R.string.home_probe_failed_fmt, why)
+                                .also { AccountStore.markCheckError(ctx, acc.uid, why.take(80)) }
+                        }
                         setTopicState(
                             acc.uid,
                             (topicStates.value[acc.uid] ?: TopicState()).copy(
                                 atMs = System.currentTimeMillis(),
-                                error = ctx.getString(R.string.home_cookie_dead),
+                                error = reason,
                                 loading = false,
                             ),
                         )
-                        TopicStore.saveError(ctx, acc.uid, ctx.getString(R.string.home_cookie_dead))
-                        log("  ✗ $label：${ctx.getString(R.string.home_cookie_dead)}")
+                        TopicStore.saveError(ctx, acc.uid, reason)
+                        log("  ✗ $label：$reason")
                         postRender()
                         return@forEachIndexed
                     }
@@ -818,7 +752,7 @@ class HomeViewModel @Inject constructor(
         taskJob = AppScope.launch {
             try {
                 log("==== ${if (auto) "打开自动" else "手动"}签到 · ${now()} ====")
-                checkinService.runAll(
+                val outcomes = checkinService.runAll(
                     ctx = ctx,
                     accounts = accounts,
                     log = ::log,
@@ -830,6 +764,7 @@ class HomeViewModel @Inject constructor(
                     onAccountDone = { postRender() },
                 )
                 log("==== 全部完成 · ${now()} ====")
+                recordOutcomes(accounts, outcomes)
                 if (CrawlSettings.crawlAuto(ctx)) {
                     try {
                         if (crawlService.runAll(ctx, ::log, auto = true) == CrawlService.RunResult.Busy) {
@@ -860,6 +795,35 @@ class HomeViewModel @Inject constructor(
             }
         }
         return true
+    }
+
+    /**
+     * 一轮签到结束后的收尾：写入签到历史、记「今天已跑过」（避免定时任务同日重复跑）、
+     * 有失败项时发一条本地通知（失败才打扰；全成功的前台签到用户已经看见了）。
+     */
+    private fun recordOutcomes(accounts: List<Account>, outcomes: List<CheckinService.AccountOutcome>) {
+        try {
+            val day = CheckinHistory.dayKey(System.currentTimeMillis())
+            val summary = CheckinOutcomes.summarize(day, accounts, outcomes)
+            CheckinHistoryStore.record(ctx, summary.entries)
+            if (summary.allDone) AutomationSettings.setDailyCheckinLastDay(ctx, day)
+            if (outcomes.isNotEmpty() && summary.failed > 0) {
+                val title = ctx.getString(R.string.notify_checkin_fail_title)
+                val text = ctx.getString(R.string.notify_checkin_summary, outcomes.size, summary.okTopics, summary.failed)
+                val detail = buildString {
+                    appendLine(text)
+                    outcomes.filter { it.error.isNotEmpty() || it.failed > 0 }.forEach { o ->
+                        val name = accounts.firstOrNull { it.uid == o.uid }?.name?.ifEmpty { o.uid } ?: o.uid
+                        appendLine("· $name：${o.error.ifEmpty { "失败 ${o.failed} 个超话" }}")
+                    }
+                }.trim()
+                WcmNotify.checkinDone(ctx, title, text, detail)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("记录签到历史失败：${e.message}")
+        }
     }
 
     private suspend fun syncToPanel(acc: Account): Boolean {
@@ -945,19 +909,30 @@ class HomeViewModel @Inject constructor(
         log("── 查询 ${acc.name.ifEmpty { acc.uid }} 的超话 ──")
         topicJob = AppScope.launch {
             try {
-                val verify = try {
-                    WeiboAuthApi.verify(acc.cookie)
+                val verifyOutcome = try {
+                    Result.success(WeiboAuthApi.verify(acc.cookie))
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    null
+                    Result.failure(e)
                 }
+                val verify = verifyOutcome.getOrNull()
                 if (verify == null || !verify.login) {
-                    if (verify != null) AccountStore.markDead(ctx, uid)
-                    log("  ✗ ${ctx.getString(R.string.home_cookie_dead)}")
+                    // 同 refreshTopics：探活异常（断网/风控）不能报成「Cookie 已失效」
+                    val reason = if (verify != null) {
+                        AccountStore.markDead(ctx, uid)
+                        ctx.getString(R.string.home_cookie_dead)
+                    } else {
+                        val why = verifyOutcome.exceptionOrNull()?.message ?: "网络异常"
+                        ctx.getString(R.string.home_probe_failed_fmt, why)
+                            .also { AccountStore.markCheckError(ctx, uid, why.take(80)) }
+                    }
+                    log("  ✗ $reason")
                     withContext(Dispatchers.Main + NonCancellable) {
                         _events.tryEmit(
                             HomeEvent.ShowMessage(
                                 ctx.getString(R.string.home_topic_title, acc.name.ifEmpty { acc.uid }),
-                                ctx.getString(R.string.home_cookie_dead),
+                                reason,
                             ),
                         )
                     }

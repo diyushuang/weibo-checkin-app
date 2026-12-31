@@ -1,11 +1,26 @@
 import java.util.Properties
 
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-    id("com.google.dagger.hilt.android")
-    id("com.google.devtools.ksp")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    // Kotlin 2.x 起 Compose 编译器随 Kotlin 发布，必须显式应用该插件；
+    // 旧写法 composeOptions.kotlinCompilerExtensionVersion 已移除。
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.hilt)
+    alias(libs.plugins.ksp)
+    // 结构复杂度门禁：与 :core/:data/:domain 共享同一份配置；
+    // 存量超限（大 ViewModel / 长非 Composable 函数）圈进独立 baseline，
+    // 新增违规会被 CI 拦下。
+    alias(libs.plugins.detekt)
+    // Baseline Profile 生成（:baselineprofile 模块 + 真机/模拟器跑 Macrobenchmark）
+    alias(libs.plugins.androidx.baselineprofile)
     jacoco
+}
+
+detekt {
+    config.setFrom(files("$rootDir/core/config/detekt/detekt.yml"))
+    buildUponDefaultConfig = true
+    baseline = file("$rootDir/core/config/detekt/baseline-app.xml")
 }
 
 // 稳定签名 keystore（PKCS12，别名 wcmsign）：本地放 app/keystore/（已 gitignore），
@@ -51,8 +66,8 @@ android {
         // · 0.13.0 —— 互动任务可用性：执行节奏可调（默认从 6 分钟压到 2 分钟）、
         //             动作三态（关闭/仅手动/自动）、单项执行、执行过程可视化。
         // 发版时这里只改 versionCode/versionName 两个数字，历史不要往这里堆。
-        versionCode = 48
-        versionName = "0.16.1"
+        versionCode = 50
+        versionName = "0.18.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -93,18 +108,17 @@ android {
         buildConfig = true
         compose = true
     }
-    composeOptions {
-        // Kotlin 1.9.24 对应的最后一个独立 Compose 编译器版本
-        kotlinCompilerExtensionVersion = "1.5.14"
-    }
     compileOptions {
         // java.time（LocalDate/Instant/ZoneOffset）在 API < 26 上由 desugar 提供
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
+    // KGP 2.2：kotlinOptions 已废弃，统一迁到 compilerOptions DSL
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
     testOptions {
         unitTests {
@@ -115,6 +129,10 @@ android {
         }
     }
     lint {
+        // 测试源码也纳入 lint（0.18.0 起）：此前因 AGP 8.13 + Kotlin 2.2 分析 androidTest 触发
+        // Analysis API 内部异常而关闭；2026-12-31 实测该异常已不再复现（app 单测 / 仪器测试
+        // 分析均通过），重新打开以免测试代码里的真实缺陷被漏掉。
+        checkTestSources = true
         // NewApi 是硬错误：一旦有人用了高于 minSdk 的 API，构建期就拦下，
         // 避免低版本设备运行时 NoSuchMethodError。
         error += "NewApi"
@@ -135,57 +153,59 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":data"))
     implementation(project(":domain"))
+    // 启动路径的 Baseline Profile 采集模块（:baselineprofile，test 专用）
+    baselineProfile(project(":baselineprofile"))
 
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    coreLibraryDesugaring(libs.desugar)
 
-    implementation("androidx.core:core-ktx:1.15.0")
+    implementation(libs.androidx.core.ktx)
     // 登录页仍是 XML + ViewBinding + AppCompatActivity（Compose 之外唯一的页面），
     // appcompat 只为它保留。material 还被 WcmApp 的 DynamicColors 用到。
-    implementation("androidx.appcompat:appcompat:1.7.1")
-    implementation("androidx.activity:activity-ktx:1.10.1")
-    implementation("com.google.android.material:material:1.12.0")
-    // 下面三个不是"源码用到"，而是**版本钉**：material 1.12.0 与 appcompat 的 POM 里
-    // 声明的是 recyclerview 1.0.0 / viewpager2 1.0.0 / fragment 1.5.4（2018–2022 年的版本）。
-    // 删掉这三行，它们仍会以传递依赖进 APK，只是版本退回老版 —— 所以这里显式声明，
-    // 把它们抬到与其余 AndroidX 对齐的版本。**不要因为"搜不到引用"就删掉它们**。
-    // 源码里确实没有直接的 RecyclerView / ViewPager2 / Fragment 引用：
-    // 全屏翻页是自研的 ZoomPager + ZoomableImageView（见 PreviewUi.kt），
-    // 页面是 Compose route，四个 Tab 也不再走 Fragment。
-    implementation("androidx.recyclerview:recyclerview:1.4.0")
-    implementation("androidx.viewpager2:viewpager2:1.1.0")
-    implementation("androidx.fragment:fragment-ktx:1.8.6")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("androidx.work:work-runtime-ktx:2.10.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation(libs.androidx.appcompat)
+    implementation(libs.androidx.activity.ktx)
+    implementation(libs.material)
+    // 下面三个不是"源码用到"，而是**版本钉**：material 与 appcompat 的 POM 里
+    // 声明的是很老的 recyclerview / viewpager2 / fragment。删掉这三行，它们仍会
+    // 以传递依赖进 APK，只是版本退回老版 —— 所以这里显式声明并抬到与其余
+    // AndroidX 对齐的版本。**不要因为"搜不到引用"就删掉它们**。
+    implementation(libs.androidx.recyclerview)
+    implementation(libs.androidx.viewpager2)
+    implementation(libs.androidx.fragment.ktx)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.okhttp)
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
     // collectAsStateWithLifecycle：页面进入后台（切登录 WebView / 按 Home）后停止收集，
     // 否则 AppScope 里的签到进度、首页每秒计时器会在后台继续驱动重组。
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation(libs.androidx.lifecycle.runtime.compose)
 
-    implementation(platform("androidx.compose:compose-bom:2024.06.00"))
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.foundation:foundation")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.navigation:navigation-compose:2.7.7")
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.foundation)
+    implementation(libs.androidx.compose.material3)
+    // @Preview 注解（只含注解，不打进 release）；调试时由 debugImplementation 的 tooling 渲染
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    debugImplementation(libs.androidx.compose.ui.tooling)
+    implementation(libs.androidx.navigation.compose)
 
-    implementation("com.google.dagger:hilt-android:2.51.1")
-    ksp("com.google.dagger:hilt-compiler:2.51.1")
-    implementation("androidx.hilt:hilt-work:1.2.0")
-    implementation("androidx.hilt:hilt-navigation-compose:1.2.0")
-    ksp("androidx.hilt:hilt-compiler:1.2.0")
-    testImplementation("junit:junit:4.13.2")
+    implementation(libs.hilt.android)
+    ksp(libs.hilt.compiler)
+    implementation(libs.androidx.hilt.work)
+    implementation(libs.androidx.hilt.navigation.compose)
+    ksp(libs.androidx.hilt.compiler)
+    testImplementation(libs.junit)
     // 编排服务测试需要两样单测拿不到的东西：一个 Context 实例（android.jar 里全是
     // Stub!）、以及把 `WeiboXxx` 这类 object 换成假响应。mockk 两件都做得到
     // （final class / object 均可 mock），且不需要 Robolectric 那套 Android 运行时。
-    testImplementation("io.mockk:mockk:1.13.13")
+    testImplementation(libs.mockk)
     // 本地单测跑在 JVM，android.jar 里的 org.json 是抛 Stub! 的桩，换真实实现
-    testImplementation("org.json:json:20240303")
+    testImplementation(libs.org.json)
 
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("androidx.test:rules:1.6.1")
-    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.rules)
+    androidTestImplementation(libs.androidx.test.uiautomator)
 }
 
 // ---- 覆盖率（JaCoCo）----
@@ -252,4 +272,77 @@ val jacocoTestReport by tasks.registering(JacocoReport::class) {
         ),
     )
     executionData.setFrom(layout.buildDirectory.file("jacoco/testDebugUnitTest.exec"))
+}
+
+// ---- 覆盖率底线门禁（:domain + 关键类）----
+// 1) :domain 行覆盖率不得低于 40%（2026-12-31 实测 40.4%，目标 60%，随 Crawler/Saver 补测逐步抬高）。
+// 2) 关键纯逻辑/存储类（配置备份、签到历史、面板地址/签名、重登策略等）聚合行覆盖率不得低于 90%：
+//    它们承载「凭据策略 / 数据落盘 / 防重放」。0.18.0 的配置备份缺陷（cfg_v1 读错 prefs 文件）
+//    就是只测纯编解码、没测 Store 归属才漏检的，所以 Store 类也必须进这道门禁。
+// 本地：./gradlew :app:coverageGate（会复用已生成的 jacocoTestReport.xml）
+val coverageGate by tasks.registering {
+    group = "verification"
+    description = ":domain 行覆盖率 ≥ 40%，关键类聚合行覆盖率 ≥ 90%"
+    dependsOn(jacocoTestReport)
+    doLast {
+        val xml = layout.buildDirectory.file("reports/jacoco/jacocoTestReport.xml").get().asFile
+        if (!xml.exists()) throw GradleException("缺少覆盖率报告：$xml")
+        // JaCoCo 的 XML 带 DOCTYPE（report.dtd）：关掉外部 DTD 加载，离线也能解析
+        val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
+            setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+            setFeature("http://xml.org/sax/features/external-general-entities", false)
+            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+        }
+        val doc = factory.newDocumentBuilder().parse(xml)
+        val domainClasses = setOf(
+            "CheckinService", "AccountMaintenanceService", "AutoRelogin", "CrawlEngine",
+            "CrawlPlanner", "CrawlProgress", "CrawlSaver", "CrawlService",
+            "EngageRunExecution", "EngageService", "PostAssets", "TimelineCrawler", "AlbumCrawler",
+        )
+        val keyClasses = setOf(
+            "ConfigBackup", "ConfigBackupStore", "CheckinHistory", "CheckinHistoryStore",
+            "CheckinOutcomes", "PanelUrl", "PanelSignature", "LoginCookiePolicy",
+            "ReloginPolicy", "EngageCodec", "EngagePlanner", "EngageGuard",
+            "CrawlCursor", "AssetName", "GifEncoder",
+        )
+        var domainCovered = 0L
+        var domainTotal = 0L
+        var keyCovered = 0L
+        var keyTotal = 0L
+        val classes = doc.getElementsByTagName("class")
+        for (i in 0 until classes.length) {
+            val el = classes.item(i) as org.w3c.dom.Element
+            val base = el.getAttribute("name").substringAfterLast('/').substringBefore('$')
+            val bucket = when {
+                base in domainClasses -> 0
+                base in keyClasses -> 1
+                else -> continue
+            }
+            val counters = el.getElementsByTagName("counter")
+            for (j in 0 until counters.length) {
+                val c = counters.item(j) as org.w3c.dom.Element
+                if (c.getAttribute("type") == "LINE") {
+                    val covered = c.getAttribute("covered").toLong()
+                    val total = covered + c.getAttribute("missed").toLong()
+                    if (bucket == 0) {
+                        domainCovered += covered
+                        domainTotal += total
+                    } else {
+                        keyCovered += covered
+                        keyTotal += total
+                    }
+                }
+            }
+        }
+        val domainPct = if (domainTotal == 0L) 0.0 else domainCovered * 100.0 / domainTotal
+        val keyPct = if (keyTotal == 0L) 0.0 else keyCovered * 100.0 / keyTotal
+        println("domain line coverage: $domainCovered/$domainTotal = ${"%.1f".format(domainPct)}% (gate >= 40.0%)")
+        println("key classes line coverage: $keyCovered/$keyTotal = ${"%.1f".format(keyPct)}% (gate >= 90.0%)")
+        if (domainPct < 40.0) {
+            throw GradleException(":domain 行覆盖率 ${"%.1f".format(domainPct)}% 低于底线 40.0%：请给改动补测试")
+        }
+        if (keyPct < 90.0) {
+            throw GradleException("关键类聚合行覆盖率 ${"%.1f".format(keyPct)}% 低于底线 90.0%：请给改动补测试")
+        }
+    }
 }

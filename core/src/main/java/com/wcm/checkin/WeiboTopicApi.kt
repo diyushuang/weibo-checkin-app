@@ -324,7 +324,7 @@ object WeiboTopicApi {
         val url = "${WeiboHttp.BASE}/api/container/getIndex?containerid=" +
             topicDetailContainerId(topicId)
         WeiboThrottle.await(WeiboThrottle.KEY_TOPIC_DETAIL, DETAIL_MIN_GAP_MS)
-        WeiboHttp.client.newCall(WeiboHttp.request(url, cookie)).execute().use { resp ->
+        WeiboHttp.execute(WeiboHttp.client, WeiboHttp.request(url, cookie)).use { resp ->
             if (!resp.isSuccessful) {
                 throw WeiboHttp.httpFailure("超话详情", resp.code)
             }

@@ -1,5 +1,7 @@
 package com.wcm.checkin
 
+import androidx.compose.runtime.Immutable
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -47,8 +49,10 @@ import androidx.compose.ui.unit.dp
  */
 enum class AvatarTone { OK, WARN, BRAND }
 
+@Immutable
 data class AccountChipsUi(val level: String?, val done: String?, val pending: String?)
 
+@Immutable
 data class AccountRowUi(
     val uid: String,
     val name: String,

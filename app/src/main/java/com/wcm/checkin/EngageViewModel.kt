@@ -5,10 +5,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -27,7 +29,7 @@ class EngageViewModel @Inject constructor(
     private val runPort: EngageRunPort,
     private val service: EngageService,
     private val accountPort: AccountPort,
-    @ApplicationContext private val appContext: Context,
+    @param:ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(EngageUiState())
@@ -46,19 +48,65 @@ class EngageViewModel @Inject constructor(
     private var lastProgressDone = -1
 
     init {
-        // 实时进度直接挂到服务的回调上：服务是 @Singleton、跑在 IO，
-        // StateFlow 的 update 线程安全，这里不再切线程。
-        service.onProgress = { p ->
-            _state.update { it.copy(progress = p) }
-            // 每完成一个动作，服务都会落一份草稿运行记录；界面这边只在 refresh()
-            // 里读一次，所以不主动重读的话「运行记录」要到整轮结束才更新
-            // （真机实测：进度条在动，记录卡片还停在上一轮）。
-            if (p.done != lastProgressDone) {
-                lastProgressDone = p.done
-                viewModelScope.launch { reloadRuns() }
+        // 订阅服务持有的进度 / 运行状态：手动执行挂 AppScope（不随本 ViewModel 取消），
+        // ViewModel 重建后订阅即可恢复最新一帧与「正在运行」状态，不再用单值回调。
+        viewModelScope.launch {
+            service.progress.filterNotNull().collect { p ->
+                _state.update { it.copy(progress = p) }
+                // 每完成一个动作，服务都会落一份草稿运行记录；界面这边只在 refresh()
+                // 里读一次，所以不主动重读的话「运行记录」要到整轮结束才更新
+                // （真机实测：进度条在动，记录卡片还停在上一轮）。
+                if (p.done != lastProgressDone) {
+                    lastProgressDone = p.done
+                    reloadRuns()
+                }
             }
         }
+        viewModelScope.launch {
+            var wasRunning = false
+            service.running.collect { running ->
+                _state.update { it.copy(running = running) }
+                if (running) {
+                    wasRunning = true
+                } else if (wasRunning) {
+                    wasRunning = false
+                    onRunFinished()
+                }
+            }
+        }
+        // 这里**不**调 refresh()：MainActivity 在冷启动时就会创建本 ViewModel，
+        // 而 refresh 要解析三套文案库（单库上限 2000 条、JSON 最大约 2MB）。
+        // 懒到 onEnter()（进入任务页）再加载。
+    }
+
+    /** 一轮执行结束（running: true→false）后的收尾：提示文案 + 刷新台账/计数。 */
+    private fun onRunFinished() {
+        val publish = service.lastPublishOutcome
+        val outcome = service.lastOutcome
+        val finishedRun = outcome?.run
+        val msg = when {
+            publish != null -> when {
+                publish.blockedReason.isNotEmpty() -> publish.blockedReason
+                publish.record?.state == ActionState.OK -> "已发送"
+                publish.record != null -> "结果未知，请到微博确认后在台账里收敛"
+                else -> "未发送"
+            }
+            outcome != null -> when {
+                outcome.blockedReason.isNotEmpty() -> outcome.blockedReason
+                finishedRun != null -> buildString {
+                    append(if (finishedRun.only.isEmpty()) "本轮完成：" else
+                        "${finishedRun.only.joinToString("、") { it.label }}完成：")
+                    append(finishedRun.summary())
+                    // 目标流不可用这类环境问题不走 blockedReason，只放在 notes 里；
+                    // 不拼进来用户就只看到「评论 0/1」，看不出是没目标还是被风控。
+                    outcome.notes.firstOrNull()?.let { append("（").append(it).append("）") }
+                }
+                else -> "未执行"
+            }
+            else -> ""
+        }
         refresh()
+        if (msg.isNotEmpty()) _state.update { it.copy(message = msg) }
     }
 
     /** 只重读运行记录，不动其它状态（执行过程中被进度回调高频调用）。 */
@@ -74,12 +122,6 @@ class EngageViewModel @Inject constructor(
     /** 一次读齐三套文案库。三个 key 一定建全，界面取值不必判空。 */
     private suspend fun loadTextLibraries(): Map<TextKind, List<EngageText>> = io {
         TextKind.entries.associateWith { configPort.loadTexts(it) }
-    }
-
-    override fun onCleared() {
-        // 服务是单例，旧 ViewModel 被回收后不能再往里写状态
-        service.onProgress = null
-        super.onCleared()
     }
 
     // ---------- 读取 ----------
@@ -630,38 +672,32 @@ class EngageViewModel @Inject constructor(
     fun runOnly(action: EngageAction) = launchRun(setOf(action))
 
     private fun launchRun(only: Set<EngageAction>) {
-        if (_state.value.running) return
+        if (service.isRunning) {
+            _state.update { it.copy(message = "已有任务在运行") }
+            return
+        }
         val label = if (only.isEmpty()) "" else "（仅${only.joinToString("、") { it.label }}）"
-        viewModelScope.launch {
-            _state.update {
-                it.copy(
-                    running = true,
-                    message = "",
-                    progress = EngageProgress(
-                        stage = "准备执行$label",
-                        startedAt = System.currentTimeMillis(),
-                        trigger = if (only.isEmpty()) EngageTrigger.MANUAL_ALL else EngageTrigger.MANUAL_ONLY,
-                    ),
-                )
+        _state.update {
+            it.copy(
+                message = "",
+                progress = EngageProgress(
+                    stage = "准备执行$label",
+                    startedAt = System.currentTimeMillis(),
+                    trigger = if (only.isEmpty()) EngageTrigger.MANUAL_ALL else EngageTrigger.MANUAL_ONLY,
+                ),
+            )
+        }
+        // 挂 AppScope 而不是 viewModelScope：手动一轮默认预算 12 分钟，Activity 销毁
+        // （不保留活动 / 系统回收 / 划掉任务）不能把跑到一半的发帖/评论打断。
+        // 进度与结果由 service 的 StateFlow / lastOutcome 回传，见 init 的订阅。
+        AppScope.launch {
+            try {
+                service.run(background = false, only = only)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 异常结果已由 EngageService 记进 lastOutcome，界面按 running 变 false 统一提示
             }
-            // service.run 内部已切到 IO，这里不必再包一层
-            val outcome = runCatching { service.run(background = false, only = only) }
-                .getOrElse { EngageOutcome(blockedReason = "执行异常：${it.message.orEmpty().take(80)}") }
-            val finishedRun = outcome.run
-            val msg = when {
-                outcome.blockedReason.isNotEmpty() -> outcome.blockedReason
-                finishedRun != null -> buildString {
-                    append(if (only.isEmpty()) "本轮完成：" else "${only.joinToString("、") { it.label }}完成：")
-                    append(finishedRun.summary())
-                    // 目标流不可用这类环境问题不走 blockedReason，只放在 notes 里；
-                    // 不拼进来用户就只看到「评论 0/1」，看不出是没目标还是被风控。
-                    outcome.notes.firstOrNull()?.let { append("（").append(it).append("）") }
-                }
-                else -> "未执行"
-            }
-            _state.update { it.copy(running = false) }
-            refresh()
-            _state.update { it.copy(message = msg) }
         }
     }
 
@@ -714,25 +750,20 @@ class EngageViewModel @Inject constructor(
         }
     }
 
-    /** 人工确认后真正发送一条 AWAITING_CONFIRM 的发帖。 */
+    /** 人工确认后真正发送一条 AWAITING_CONFIRM 的发帖（同样挂 AppScope，不随 Activity 销毁中断）。 */
     fun confirmPost(post: EngagePostRecord) {
-        if (_state.value.running) return
-        viewModelScope.launch {
-            _state.update { it.copy(running = true, message = "") }
-            val outcome = runCatching {
+        if (service.isRunning) {
+            _state.update { it.copy(message = "已有任务在运行") }
+            return
+        }
+        _state.update { it.copy(message = "") }
+        AppScope.launch {
+            try {
                 service.publishConfirmed(post.accountUid, EngageSchedule.dayKey(post.at), post.id)
-            }.getOrElse { PublishOutcome(blockedReason = "发送异常：${it.message.orEmpty().take(80)}") }
-            _state.update { it.copy(running = false) }
-            refresh()
-            _state.update {
-                it.copy(
-                    message = when {
-                        outcome.blockedReason.isNotEmpty() -> outcome.blockedReason
-                        outcome.record?.state == ActionState.OK -> "已发送"
-                        outcome.record != null -> "结果未知，请到微博确认后在台账里收敛"
-                        else -> "未发送"
-                    }
-                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 结果已由服务记录，界面在 running 变 false 时统一提示
             }
         }
     }

@@ -64,10 +64,31 @@ object AccountStore {
         return cached.toMutableList()
     }
 
+    /**
+     * 明文 cookie → 已封存密文 的进程内缓存（只缓存**封存成功**的结果，键为明文原文）。
+     *
+     * `patchAccount` 每次定点更新都会整表 `save`，而 `save` 会对每个账号的 cookie 调一次
+     * Keystore AES 加密；账号数 N 时写放大是 O(N) 次系统服务调用。同一份 cookie 没变时
+     * 直接复用上次密文，把未变账号的加密降为一次 HashMap 查找。失败降级的结果不缓存
+     * （下次仍会重试加密）。容量上限 64，防止历史 cookie 长期堆积。
+     */
+    private val sealedCache = HashMap<String, String>()
+
+    private fun sealCached(ctx: Context, plain: String): String {
+        if (plain.isEmpty()) return ""
+        sealedCache[plain]?.let { return it }
+        val sealed = SecretBox.sealOrPlain(ctx, plain)
+        if (SecretBox.isSealed(sealed)) {
+            if (sealedCache.size > 64) sealedCache.clear()
+            sealedCache[plain] = sealed
+        }
+        return sealed
+    }
+
     fun save(ctx: Context, accounts: List<Account>) {
         synchronized(LOCK) {
             // cookie 落盘前逐条加密（失败降级明文，并留下「加密不可用」标记，见 SecretHealth）
-            val raw = serializeAccounts(accounts) { SecretBox.sealOrPlain(ctx, it) }
+            val raw = serializeAccounts(accounts) { sealCached(ctx, it) }
             prefs(ctx).edit { putString(KEY_ACCOUNTS, raw) }
             // 顺手把缓存对齐，省掉紧随其后的那次重新解析
             cacheRaw = raw
@@ -91,7 +112,12 @@ object AccountStore {
      */
     fun migrateToSealed(ctx: Context): Boolean = synchronized(LOCK) {
         val p = prefs(ctx)
-        if (SafePrefs.bool(p, KEY_SEALED, false)) return false
+        // 不能只看一次性标记：sealOrPlain 失败会把明文写回磁盘并置 SecretHealth，
+        // 此时 cookie_sealed_v1 仍是 true —— 只看标记的话密钥恢复后也永远不会重封，
+        // 明文 cookie 就永久留在盘上。降级过就再跑一遍全量封存。
+        if (!needsSealMigration(SafePrefs.bool(p, KEY_SEALED, false), SecretHealth.isDegraded(ctx))) {
+            return false
+        }
         val raw = SafePrefs.string(p, KEY_ACCOUNTS, "[]")
 
         // 逐行看原始 cookie 串：只迁移"还是明文"的行；已经解不开的密文行不动，
@@ -112,14 +138,13 @@ object AccountStore {
         }
 
         val after = rawCookies(sealed)
-        val ok = before.keys == after.keys && before.all { (uid, old) ->
-            val now = after[uid].orEmpty()
-            if (SecretBox.needsSeal(old)) {
-                SecretBox.isSealed(now) && SecretBox.openOrNull(now) == old
-            } else {
-                now == old
-            }
-        }
+        val ok = verifySealedMigration(
+            before = before,
+            after = after,
+            needsSeal = SecretBox::needsSeal,
+            isSealed = SecretBox::isSealed,
+            open = SecretBox::openOrNull,
+        )
         if (!ok) {
             // 校验不过：一个字节都不写，原文件保持原样
             return false
@@ -130,11 +155,52 @@ object AccountStore {
             putString(KEY_ACCOUNTS, sealed)
             putBoolean(KEY_SEALED, true)
         }
-        // 明文已全部加密回密文，清掉首页那条「本机加密不可用」的提示
-        SecretHealth.clear(ctx)
+        // 降级提示由 WcmApp 在三处（账号表 / ALC / 游客 cookie）都封好之后统一清除：
+        // 只清账号表就清提示，会把 ALC 或游客 cookie 仍是明文的状态掩盖掉。
         cacheRaw = sealed
         cacheList = deserializeAccounts(sealed) { SecretBox.openOrNull(it) ?: "" }
         true
+    }
+
+    /**
+     * 是否需要跑一次全量封存（纯函数，JVM 单测覆盖）。
+     *
+     * 两种情形都要跑：① 从未迁移过（`sealed=false`）；② 曾发生过降级写明文
+     * （`degraded=true`，密钥恢复后要把明文重封）。只看 ① 会让明文永久残留。
+     */
+    fun needsSealMigration(sealed: Boolean, degraded: Boolean): Boolean = !sealed || degraded
+
+    /** 账号表原始 JSON 里是否还有未封存的明文 cookie（恢复流程判断能否清降级提示）。 */
+    fun hasPlaintextCookies(rawJson: String): Boolean =
+        rawCookies(rawJson).values.any { SecretBox.needsSeal(it) }
+
+    /** 读盘判断账号表里是否仍有明文 cookie；读不到按「没有」处理。 */
+    fun hasPlaintextCookies(ctx: Context): Boolean = try {
+        hasPlaintextCookies(SafePrefs.string(prefs(ctx), KEY_ACCOUNTS, "[]"))
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * 迁移前后逐账号比对（纯函数，不碰 Keystore / prefs，单测直接覆盖）。
+     *
+     * 不变量：**原本明文的行必须被替换成可解密的密文且解出来等于原文；原本就是
+     * 密文（或解不开）的行必须一个字节都不变**；两边 uid 集合必须完全一致。
+     * 任何一条不满足都不允许落盘 —— 否则会拿坏数据覆盖用户唯一一份登录态。
+     */
+    fun verifySealedMigration(
+        before: Map<String, String>,
+        after: Map<String, String>,
+        needsSeal: (String) -> Boolean,
+        isSealed: (String) -> Boolean,
+        open: (String) -> String?,
+    ): Boolean = before.keys == after.keys && before.all { (uid, old) ->
+        val now = after[uid].orEmpty()
+        if (needsSeal(old)) {
+            isSealed(now) && open(now) == old
+        } else {
+            now == old
+        }
     }
 
     /** 从账号表 JSON 里取 `uid → 原始 cookie 串`（不解密，用于迁移前后比对）。 */

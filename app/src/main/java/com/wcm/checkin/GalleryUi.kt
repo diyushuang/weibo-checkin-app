@@ -1,25 +1,31 @@
 package com.wcm.checkin
 
+import androidx.compose.runtime.Immutable
+
 /**
  * 图库抓取页的 UI 状态模型（目标行、单条抓取候选、进度、整页状态）。
  */
+@Immutable
 data class GalleryTargetUi(
     val uid: String,
     val name: String,
     val progress: String,
 )
 
+@Immutable
 data class GalleryPostChoice(
     val bid: String,
     val label: String,
 )
 
+@Immutable
 data class GalleryProgressUi(
     val ratio: Float,
     val step: String,
     val detail: String,
 )
 
+@Immutable
 data class GalleryUiState(
     val galleryCount: String = "",
     val dirPath: String = "",

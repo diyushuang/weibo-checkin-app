@@ -1,5 +1,7 @@
 package com.wcm.checkin
 
+import androidx.compose.runtime.Immutable
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -33,6 +35,7 @@ import androidx.compose.ui.unit.dp
  *
  * 贴底只在用户本来就停在底部时生效；用户手动往上翻看历史时不要抢回底部。
  */
+@Immutable
 data class LogCardUi(
     val expanded: Boolean = false,
     val lines: List<String> = emptyList(),

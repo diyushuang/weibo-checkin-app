@@ -7,6 +7,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 
 /**
  * 互动任务的执行入口（由「打开 App 时补跑」触发）。
@@ -39,10 +40,44 @@ class EngageWorker @AssistedInject constructor(
         //
         // 预算压到 9 分钟：配置里允许开到 20 分钟（手动执行用），但 CoroutineWorker
         // 超过 10 分钟会被系统直接停掉，那种停法不写运行记录、不回写换发 cookie。
-        runCatching { service.run(background = true, budgetCapMs = WORKER_BUDGET_MS) }
-            .onSuccess { Log.i(TAG, "后台补跑结束 blocked=${it.blockedReason} records=${it.run?.records?.size}") }
-            .onFailure { Log.w(TAG, "后台补跑异常", it) }
+        try {
+            val outcome = service.run(background = true, budgetCapMs = WORKER_BUDGET_MS)
+            Log.i(TAG, "后台补跑结束 blocked=${outcome.blockedReason} records=${outcome.run?.records?.size}")
+            notifyIfNeeded(outcome)
+        } catch (e: CancellationException) {
+            // 取消（例如用户关闭任务触发 EngageScheduler.cancel）原样上抛，不能记成异常
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "后台补跑异常", e)
+        }
         return Result.success()
+    }
+
+    /**
+     * 只在「用户需要知道」时通知：整轮没跑起来（熔断 / 待确认锁死等），
+     * 或者本轮有失败 / 结果未知 / 待人工确认的条目。全成功不打扰。
+     */
+    private fun notifyIfNeeded(outcome: EngageOutcome) {
+        val blocked = outcome.blockedReason
+        val records = outcome.run?.records.orEmpty()
+        val failed = records.count { it.state == ActionState.FAILED }
+        val uncertain = records.count { it.state == ActionState.UNCERTAIN }
+        val awaiting = records.count { it.state == ActionState.AWAITING_CONFIRM }
+        if (blocked.isEmpty() && failed + uncertain + awaiting == 0) return
+        val app = applicationContext
+        val title = app.getString(R.string.notify_engage_title)
+        val text = if (blocked.isNotEmpty()) {
+            app.getString(R.string.notify_engage_blocked_fmt, blocked)
+        } else {
+            app.getString(R.string.notify_engage_result_fmt, records.count { it.state == ActionState.OK }, failed, uncertain, awaiting)
+        }
+        val big = buildString {
+            appendLine(text)
+            records.filter { it.state != ActionState.OK }.take(8).forEach { r ->
+                appendLine("· ${r.action.label} ${r.state.label}${if (r.message.isNotEmpty()) "：${r.message}" else ""}")
+            }
+        }.trim()
+        WcmNotify.engage(app, title, text, big)
     }
 
     private companion object {

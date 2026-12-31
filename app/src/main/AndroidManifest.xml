@@ -6,6 +6,10 @@
          跨重启自动持久化，无开机自启 / 存储 / 定位等任何其它权限。 -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Android 13+ 的运行时权限：签到结果 / 登录态 / 互动任务三类本地通知。
+         未授予时通知静默跳过，不影响签到等主流程（见 WcmNotify.canPost）。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!-- Android 17（API 37）起，局域网访问默认被系统阻断；自建面板通常就在局域网里，
          需要这个权限才能连上。在低版本上系统不认识它，声明了也不会有任何效果。 -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />

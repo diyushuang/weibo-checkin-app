@@ -41,7 +41,7 @@ sealed interface GalleryEvent {
  */
 @HiltViewModel
 class GalleryViewModel @Inject constructor(
-    @ApplicationContext private val ctx: Context,
+    @param:ApplicationContext private val ctx: Context,
     private val crawlService: CrawlService,
     /** 勾选/单帖抓取要按当前模式挑身份（游客 or 账号）。 */
     private val crawlEngine: CrawlEngine,
@@ -71,7 +71,7 @@ class GalleryViewModel @Inject constructor(
     private var crawlJob: Job? = null
     private var lastShownAt = 0L
 
-    private val logLines = ArrayDeque<String>()
+    private val logBuffer = WcmLogBuffer()
     private val timeFmt: ThreadLocal<SimpleDateFormat> =
         ThreadLocal.withInitial { CstTime.newFormat("HH:mm:ss") }
 
@@ -80,7 +80,6 @@ class GalleryViewModel @Inject constructor(
     private var countAt = 0L
 
     companion object {
-        private const val LOG_MAX_LINES = 500
         private const val COUNT_TTL_MS = 5 * 60_000L
     }
 
@@ -101,23 +100,19 @@ class GalleryViewModel @Inject constructor(
 
     /** 追加一行日志（带时间戳）；可能来自 IO 线程。 */
     fun log(line: String) {
-        val stamped = stamp(line)
-        synchronized(logLines) {
-            logLines.addLast(stamped)
-            while (logLines.size > LOG_MAX_LINES) logLines.removeFirst()
-        }
+        logBuffer.add(stamp(line))
         updateLogState()
     }
 
     private fun updateLogState() {
-        val lines: List<String>
-        val summary: String
-        synchronized(logLines) {
-            lines = logLines.toList()
-            summary = logLines.lastOrNull { it.isNotBlank() } ?: ctx.getString(R.string.log_empty)
-        }
         _state.update {
-            it.copy(log = LogCardUi(expanded = logExpanded, lines = lines, summary = summary))
+            it.copy(
+                log = LogCardUi(
+                    expanded = logExpanded,
+                    lines = logBuffer.snapshot(),
+                    summary = logBuffer.lastNonBlank() ?: ctx.getString(R.string.log_empty),
+                ),
+            )
         }
     }
 
@@ -638,12 +633,8 @@ class GalleryViewModel @Inject constructor(
     // ========================= 渲染 =========================
 
     private fun render() {
-        val lines: List<String>
-        val summary: String
-        synchronized(logLines) {
-            lines = logLines.toList()
-            summary = logLines.lastOrNull { it.isNotBlank() } ?: ctx.getString(R.string.log_empty)
-        }
+        val lines = logBuffer.snapshot()
+        val summary = logBuffer.lastNonBlank() ?: ctx.getString(R.string.log_empty)
         _state.value = GalleryUiState(
             galleryCount = galleryCount.ifEmpty { ctx.getString(R.string.gallery_count_none) },
             dirPath = dirPath.ifEmpty { ctx.getString(R.string.crawl_dir_empty) },

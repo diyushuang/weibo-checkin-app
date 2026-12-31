@@ -4,46 +4,48 @@
 > [`docs/architecture.md`](architecture.md)，功能对照见
 > [`docs/review/refactor-audit-2026-11-15.md`](review/refactor-audit-2026-11-15.md)。
 
-## 1. 当前基线（0.16.1 / versionCode 48，2026-12-29 实测）
+## 1. 当前基线（0.18.0 / versionCode 50，2026-12-31 实测）
 
 | 项 | 数值 |
 | --- | --- |
-| JVM 单测 | **663 个（46 个测试类），0 失败 / 0 跳过** |
-| 覆盖率（JaCoCo，行） | **4,267 / 16,766 ≈ 25.5%**（0.16.0 实测，0.16.1 未重测；明细与补测优先级见 [`testing.md`](testing.md)） |
+| JVM 单测 | **728 个（59 个测试类），0 失败 / 0 跳过** |
+| 覆盖率（JaCoCo，行） | **4,861 / 18,231 ≈ 26.7%**（0.18.0 审查整改后实测；`:domain` 行覆盖 40.4%，关键类聚合 96.6%；`coverageGate` 底线 40% / 90%，明细见 [`testing.md`](testing.md)） |
 | 仪器测试 | 7 个（需要设备/模拟器，CI 未接入 emulator） |
-| lint | 四个模块 `lintDebug` 均 0 errors / 0 warnings（`NewApi` 为硬错误，`GradleDependency` 等版本提示已显式关闭，理由见各模块 `build.gradle.kts`） |
-| detekt | 三模块 0 违规（`:core`/`:data`/`:domain`；仅开 `LongMethod`/`LargeClass`/`LongParameterList` 三条规则，6 条抓取链路存量违规圈进 baseline，见 `core/config/detekt/`） |
+| lint | 四个模块 `lintDebug` 均 0 errors / 0 warnings（`NewApi` 为硬错误；0.17.0 起 CI 也跑 lint，`app` 关闭 test sources 分析以规避 AGP 8.13 + Kotlin 2.2 的 lint Analysis API 异常） |
+| detekt | 四模块 0 违规（`:core`/`:data`/`:domain` + `:app`；三条结构化规则，存量分别圈进 `baseline.xml` 与 `baseline-app.xml`，见 `core/config/detekt/`） |
 | Kotlin 编译告警 | 0（`-Pkotlin.compiler.execution.strategy=in-process`） |
-| debug APK | **14.75 MB**（0.16.1 实测内容体积 15,303,687 字节，比 0.16.0 多约 6 KB；本机全量门禁产出的文件因 zip 对齐填充显示为 16.98 MB，与代码体积无关） |
-| release APK | **3.98 MB**（R8 + 资源收缩；比 0.15.0 发版产物的 4.11 MB 还小 —— 预设资产约 +119 KB，被 11-20 批次清掉的死代码与资源抵掉） |
+| debug APK | **19,485,803 字节 ≈ 18.6 MB**（0.18.0 实测；含 ui-tooling 调试依赖） |
+| release APK | **4,746,341 字节 ≈ 4.53 MB**（R8 + 资源收缩；0.18.0 实测，内置 `assets/dexopt/baseline.prof`） |
 | release 冷启动 | 864 ms（热安装）/ 3195 ms（全新安装）——**0.11.0 的数据，未复测** |
 
 > 上一版基线（0.11.0：331 单测 / release 3.63 MB）已作废，只在 git 历史里可查。
 > 数字口径：模块规模与路由数由 `find` / `grep` 统计，覆盖率由
 > `./gradlew :app:jacocoTestReport` 生成，**不要手抄旧值**。
 
-## 2. 最近一次全量门禁（2026-12-29）
+## 2. 最近一次全量门禁（2026-12-31）
 
 ```
-JAVA_HOME=$JDK17_HOME ./gradlew :app:testDebugUnitTest :app:assembleRelease \
-  detekt :app:lintDebug :core:lintDebug :data:lintDebug :domain:lintDebug \
-  -Pkotlin.compiler.execution.strategy=in-process
+JAVA_HOME=$JDK17_HOME ./gradlew lintDebug detekt testDebugUnitTest :app:coverageGate assembleDebug assembleRelease --no-daemon
 BUILD SUCCESSFUL
 ```
 
 | 任务 | 结果 |
 | --- | --- |
-| `:app:testDebugUnitTest` | 663 用例 / 46 类 / 0 失败 / 0 跳过 |
-| `lintDebug`（app / core / data / domain） | 四模块均通过（app / core 报告 0 errors / 0 warnings） |
-| `detekt`（core / data / domain） | 三模块均 0 违规（6 条存量在 baseline 里） |
-| `:app:assembleRelease` | `app-release.apk` 3.98 MB，与 0.16.0 持平（签名 CN=WCM Checkin，与旧版同一把 keystore） |
-| `:app:jacocoTestReport` | 0.16.1 未重测（0.16.0 行覆盖 25.5%，4,267 / 16,766） |
+| `:app:testDebugUnitTest` | 728 用例 / 59 类 / 0 失败 / 0 跳过（含审查整改新增 `WeiboHttpRedirectTest` / `ConfigBackupStoreTest` / `CheckinHistoryStoreTest` / `PanelApiRequestTest` / `CrashRecorderTest` 与回归用例 25 例） |
+| `lintDebug`（app / core / data / domain，**含测试源码**） | 四模块均通过，0 errors / 0 warnings（0.18.0 审查整改起重新纳入测试源码分析） |
+| `detekt`（core / data / domain / app） | 四模块均 0 违规（存量在 `baseline.xml` / `baseline-app.xml`） |
+| `:app:assembleDebug` / `:app:assembleRelease` | 成功；release 4.53 MB（4,746,769 字节），APK 内含 `assets/dexopt/baseline.prof` |
+| `:app:jacocoTestReport` | 行覆盖 26.7%（4,861 / 18,231）；`:domain` 行覆盖 40.4%；关键类聚合 96.6% |
+| `:app:coverageGate` | 通过（`:domain` 40.4% ≥ 40%；关键类 96.6% ≥ 90%） |
+| `:app:generateReleaseBaselineProfile` | 在 Android 14（API 34）模拟器上采集成功：`baseline-prof.txt` 24,927 条规则、`startup-prof.txt` 22,277 条 |
+| CI 仪器测试 | `build-apk.yml` 新增 `instrumented` 任务（API 34 模拟器跑 `connectedDebugAndroidTest`）；本地未复跑模拟器，待首次 CI 验证 |
 
 产物核验（`app/build/outputs/mapping/release/mapping.txt`）：
 
 - `com.wcm.checkin.CheckInWorker -> com.wcm.checkin.CheckInWorker`：类名保留，
   升级后 WorkManager 库里那条旧 `WorkSpec` 仍能按类名反射实例化。
-- `com.wcm.checkin.HomeViewModel -> o6.md`：正常混淆，说明 R8 生效。
+- `com.wcm.checkin.DailyCheckinWorker -> com.wcm.checkin.DailyCheckinWorker`：类名保留（`proguard-rules.pro` 已显式 keep）。
+- `com.wcm.checkin.HomeViewModel -> z7.qe`：正常混淆，说明 R8 生效。
 - `WcmApp` 保留、`debuggable` 未开启。
 
 ## 3. 运行时验证（2026-11-14，Android 14 模拟器）

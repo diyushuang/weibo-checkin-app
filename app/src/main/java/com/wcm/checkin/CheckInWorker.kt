@@ -139,6 +139,10 @@ class CheckInWorker @AssistedInject constructor(
                     }
                 }
             }
+            // 登录态提醒（失效 / 即将到期）：每天最多提醒一次，见 WcmNotify
+            runCatching {
+                WcmNotify.sessionSummaryIfNeeded(ctx, AccountStore.load(ctx))
+            }
         }
         // 合并式写回：整轮跑下来要几分钟，期间用户新增/删除的账号不被旧快照覆盖
         AccountStore.mergeSave(ctx, accounts)

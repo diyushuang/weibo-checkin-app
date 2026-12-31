@@ -1,9 +1,12 @@
 package com.wcm.checkin
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -11,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class SettingsUiState(
@@ -19,6 +24,8 @@ data class SettingsUiState(
     val autoOnOpen: Boolean = true,
     val crawlGif: Boolean = true,
     val autoRelogin: Boolean = true,
+    /** 每日定时签到：默认关闭，只有用户主动打开后才会排期执行。 */
+    val dailyCheckin: Boolean = false,
     val urlError: String? = null,
     val about: String = "",
 )
@@ -26,6 +33,9 @@ data class SettingsUiState(
 sealed interface SettingsEvent {
     /** 保存成功；[needsLanPermission] 表示当前面板是局域网地址。 */
     data class Saved(val needsLanPermission: Boolean) : SettingsEvent
+
+    /** 一次性提示（导出 / 导入结果、排期失败等），展示后由界面清空。 */
+    data class Notice(val message: String) : SettingsEvent
 }
 
 /**
@@ -36,7 +46,7 @@ sealed interface SettingsEvent {
  */
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    @ApplicationContext private val ctx: Context,
+    @param:ApplicationContext private val ctx: Context,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(load())
@@ -57,8 +67,75 @@ class SettingsViewModel @Inject constructor(
             autoOnOpen = PanelSettings.autoOnOpen(ctx),
             crawlGif = CrawlSettings.crawlGif(ctx),
             autoRelogin = AccountStore.autoReloginEnabled(ctx),
+            dailyCheckin = AutomationSettings.dailyCheckinEnabled(ctx),
             about = ctx.getString(R.string.settings_about_body, version),
         )
+    }
+
+    /**
+     * 每日定时签到开关：立即落盘并按新值同步 WorkManager 排期。
+     * 开关默认关闭；这里没有读取其它条件 —— 只有这一个入口能把它打开。
+     */
+    fun setDailyCheckin(value: Boolean) {
+        AutomationSettings.setDailyCheckinEnabled(ctx, value)
+        _state.update { it.copy(dailyCheckin = value) }
+        AppScope.launch {
+            runCatching { DailyCheckinScheduler.sync(ctx, value) }
+                .onFailure { e ->
+                    _events.tryEmit(
+                        SettingsEvent.Notice(
+                            ctx.getString(R.string.settings_daily_checkin_failed, e.message ?: e.javaClass.simpleName),
+                        ),
+                    )
+                }
+        }
+    }
+
+    /** 导出非敏感配置（不含账号、Cookie、密码、面板令牌）。 */
+    fun exportConfig(uri: Uri) = runIo {
+        writeText(uri, ConfigBackupStore.export(ctx, appVersion()))
+        ctx.getString(R.string.settings_export_ok)
+    }
+
+    /** 导入配置：只写白名单键，完成后刷新界面并重排定时签到。 */
+    fun importConfig(uri: Uri) = runIo {
+        val text = readText(uri) ?: throw IllegalArgumentException(ctx.getString(R.string.settings_import_read_failed))
+        val count = ConfigBackupStore.import(ctx, text)
+        _state.value = load()
+        AppScope.launch { runCatching { DailyCheckinScheduler.sync(ctx) } }
+        ctx.getString(R.string.settings_import_ok, count)
+    }
+
+    /** 导出脱敏诊断包（不含任何凭据）。 */
+    fun exportDiagnostics(uri: Uri) = runIo {
+        writeText(uri, Diagnostics.build(ctx))
+        ctx.getString(R.string.settings_diag_ok)
+    }
+
+    private fun appVersion(): String = try {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "?"
+    } catch (e: Exception) {
+        "?"
+    }
+
+    private fun runIo(block: () -> String) {
+        viewModelScope.launch {
+            val message = withContext(Dispatchers.IO) {
+                runCatching(block).getOrElse { e ->
+                    ctx.getString(R.string.settings_io_failed, e.message ?: e.javaClass.simpleName)
+                }
+            }
+            _events.tryEmit(SettingsEvent.Notice(message))
+        }
+    }
+
+    private fun readText(uri: Uri): String? =
+        ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+
+    private fun writeText(uri: Uri, text: String) {
+        val out = ctx.contentResolver.openOutputStream(uri, "wt")
+            ?: throw IllegalStateException(ctx.getString(R.string.settings_import_read_failed))
+        out.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
     }
 
     fun updateUrl(value: String) =

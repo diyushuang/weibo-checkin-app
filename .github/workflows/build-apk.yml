@@ -21,6 +21,12 @@ on:
 permissions:
   contents: read
 
+# 同一分支连续 push 时取消上一次还在跑的构建：旧 commit 的结果已无意义，
+# 避免两个 Gradle 任务并行抢缓存 / 白占 runner。
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   apk:
     # 固定 24.04：ubuntu-latest 自 2026-10-19 起逐步切到 Ubuntu 26，
@@ -49,17 +55,16 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
 
-      # 依赖倒置的守门员：:domain 只认 :core 的端口，实现在 :data、装配在 :app。
-      # 这条依赖一旦被加回来，端口层就等于白做，而且不会有任何测试变红。
+      # 依赖倒置的守门员：把 docs/architecture.md 的四条模块依赖规则全部自动化
+      # （domain 不依赖 data / core 不依赖上层 / domain 不碰 Android UI / data 不碰 UI 与 domain）。
+      # 规则一旦被破坏，端口层就等于白做，而且不会有任何测试变红。
       - name: Architecture gate
-        run: |
-          if grep -q 'project(":data")' domain/build.gradle.kts; then
-            echo '::error file=domain/build.gradle.kts::domain 依赖了 data：依赖倒置被破坏（端口在 :core，实现在 :data，装配在 :app）'
-            exit 1
-          fi
+        run: bash tools/arch_gate.sh
 
       # detekt 静态检查门禁：只开 LongMethod/LargeClass/LongParameterList 三条规则，
       # 存量违规圈进 core/config/detekt/baseline.xml；baseline 外出现新违规直接拦。
+      # 范围含 :app（Composable 以外的 ViewModel/工具函数），存量超限圈进
+      # core/config/detekt/baseline-app.xml，新违规同样直接拦。
       # 注意：任何 gradle 任务的配置阶段都会评估 app 的签名口令校验（keystore 已由
       # 上面的 Decode 步骤解出），所以这里必须传 WCM_KEYSTORE_PASSWORD，否则
       # 「keystore 存在但无口令」的防静默错签检查会在配置阶段直接炸。
@@ -73,7 +78,7 @@ jobs:
           set -e
           if [ $code -ne 0 ]; then
             # 违规明细在 txt 报告里，转成注解无需登录即可读到
-            cat core/build/reports/detekt/detekt.txt data/build/reports/detekt/detekt.txt domain/build/reports/detekt/detekt.txt 2>/dev/null \
+            cat core/build/reports/detekt/detekt.txt data/build/reports/detekt/detekt.txt domain/build/reports/detekt/detekt.txt app/build/reports/detekt/detekt.txt 2>/dev/null \
               | grep -E "\.kt:[0-9]+:[0-9]+" | head -50 | while IFS= read -r line; do
                 printf '::error::%s\n' "$(echo "$line" | sed 's/"/%22/g' | cut -c1-280)"
               done
@@ -83,12 +88,37 @@ jobs:
             exit $code
           fi
 
-      - name: Unit tests & Build debug APK
+      # Lint 门禁：NewApi 是硬错误（用高于 minSdk 的 API 直接构建失败），
+      # 同时保持 0 warning。此前 lintDebug 只在本地手动跑，README 把它列为
+      # 静态检查却不在 CI 里，等于没有兜底。
+      - name: Lint static check
         env:
           WCM_KEYSTORE_PASSWORD: ${{ secrets.WCM_KEYSTORE_PASSWORD }}
         run: |
           set +e
-          sh gradlew testDebugUnitTest assembleDebug --no-daemon > build.log 2>&1
+          sh gradlew lintDebug --no-daemon > lint.log 2>&1
+          code=$?
+          set -e
+          if [ $code -ne 0 ]; then
+            if [ -f app/build/reports/lint-results-debug.txt ]; then
+              grep -E "^[^ ].*: (Error|Warning):" app/build/reports/lint-results-debug.txt \
+                | head -40 | while IFS= read -r line; do
+                  printf '::error::LINT %s\n' "$(echo "$line" | sed 's/"/%22/g' | cut -c1-280)"
+                done
+            fi
+            tail -30 lint.log | while IFS= read -r line; do
+              printf '::error::TAIL %s\n' "$(echo "$line" | sed 's/"/%22/g')"
+            done
+            exit $code
+          fi
+
+      # 日常 PR 也构建 release：R8 混淆 / 资源收缩的问题不该等到打 tag 才发现
+      - name: Unit tests & Build debug/release APK
+        env:
+          WCM_KEYSTORE_PASSWORD: ${{ secrets.WCM_KEYSTORE_PASSWORD }}
+        run: |
+          set +e
+          sh gradlew testDebugUnitTest :app:coverageGate assembleDebug assembleRelease --no-daemon > build.log 2>&1
           code=$?
           set -e
           if [ $code -ne 0 ]; then
@@ -117,3 +147,37 @@ jobs:
           name: wcm-app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+  # 仪器测试（模拟器冒烟）：3 个类 / 7 例，验证冷启动、四 Tab、无账号签到提示与超话筛选。
+  # 此前只在本地手动跑；Compose UI / 导航壳 / Activity 生命周期的改动没有自动化兜底。
+  # 只跑 debug（默认一次性 debug 签名即可），不需要发版 keystore。
+  instrumented:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Instrumented tests on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: ./gradlew --no-daemon connectedDebugAndroidTest

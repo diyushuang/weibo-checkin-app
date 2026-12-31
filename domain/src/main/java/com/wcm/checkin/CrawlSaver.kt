@@ -33,6 +33,9 @@ class CrawlSaver(
     // ========================= 槽位选择（纯函数，JVM 单测） =========================
     //
     // 这三个放在 companion 里：它们是纯函数，单测直接 `CrawlSaver.slotsForPics(...)`，
+    /** 下载前的 L2/L1 判定结果（见 [companion object.preDownloadDecision]）。 */
+    enum class PreDownload { EXISTS_BY_OWNER, EXISTS_BY_FILENAME, DOWNLOAD }
+
     // 类化之后调用点零改动。
 
     companion object {
@@ -70,6 +73,31 @@ class CrawlSaver(
     fun retainExistingSlots(failed: MutableSet<Int>, allSlots: Set<Int>) {
         failed.retainAll(allSlots)
     }
+
+    /**
+     * 下载前的三层去重前两层判定（纯函数，顺序即代码里的先后）：
+     *
+     * 1. **L2 业务身份**：同一个 `picId` 已落过盘，且**文件类型一致**、文件仍在目录里
+     *    → 跳过。必须比对 kind：Live 的 mov 与它的封面静图共用同一个 `picId`，
+     *    只看 picId 会把「mov 已存」误判成「静图已存」，导致回退静图永远下不来
+     *    （这就是曾经修过一次的坑，单测钉住它）。
+     * 2. **L1 文件名**：归一撞名后缀后目录里已有同名文件 → 跳过。
+     * 3. 否则才真正下载，下载后再用 [isContentDuplicate] 判 L3。
+     */
+    fun preDownloadDecision(
+        kindOrdinal: Int,
+        ownerKindOrdinal: Int?,
+        ownerFileExists: Boolean,
+        filenameExists: Boolean,
+    ): PreDownload = when {
+        ownerKindOrdinal != null && ownerKindOrdinal == kindOrdinal && ownerFileExists ->
+            PreDownload.EXISTS_BY_OWNER
+        filenameExists -> PreDownload.EXISTS_BY_FILENAME
+        else -> PreDownload.DOWNLOAD
+    }
+
+    /** L3 内容级去重：哈希命中的文件仍在目录里才算重复（文件被手动删掉时要重新写盘）。 */
+    fun isContentDuplicate(hashHitFileExists: Boolean): Boolean = hashHitFileExists
 
     }
 
@@ -249,25 +277,29 @@ class CrawlSaver(
         log: (String) -> Unit,
         fetch: suspend () -> ByteArray?,
     ): SlotResult {
-        // L2：同一 picId 已经落过盘（可能是别的帖、别的日期文件名）。
-        // 必须比对文件类型：Live 的 mov 和它的封面静图共用同一个 picId，
-        // 若只看 picId 会把「mov 已存」误判成「静图已存」，导致回退静图永远下不来。
-        index.picOwner(picId)?.let { owner ->
-            if (owner.kind == kind.ordinal && store.hasCanonical(owner.name)) {
+        // L2 → L1：判定抽到纯函数 preDownloadDecision，单测直接钉住「Live 的 mov
+        // 与封面静图共用 picId 时不能误判静图已存」这个曾经修过的坑。
+        val owner = index.picOwner(picId)
+        val pre = preDownloadDecision(
+            kindOrdinal = kind.ordinal,
+            ownerKindOrdinal = owner?.kind,
+            ownerFileExists = owner != null && store.hasCanonical(owner.name),
+            filenameExists = store.hasCanonical(name),
+        )
+        when (pre) {
+            PreDownload.EXISTS_BY_OWNER -> return SlotResult.EXISTS
+            PreDownload.EXISTS_BY_FILENAME -> {
+                index.onFileSaved(postId, slot, kind, picId, "", store.sizeOf(name), name)
+                log("  ↷ 排除重复 $name（相册目录已存在）")
                 return SlotResult.EXISTS
             }
-        }
-        // L1：文件名（含 SAF 撞名副本）已在目录里
-        if (store.hasCanonical(name)) {
-            index.onFileSaved(postId, slot, kind, picId, "", store.sizeOf(name), name)
-            log("  ↷ 排除重复 $name（相册目录已存在）")
-            return SlotResult.EXISTS
+            PreDownload.DOWNLOAD -> Unit
         }
         val bytes = fetch() ?: return SlotResult.FAILED
         val hash = Hashing.sha256Hex128(bytes)
         // L3：内容级去重 —— 同一张图换个帖/换个日期名再出现时不再重复写盘
         index.byHash(hash)?.let { other ->
-            if (store.hasCanonical(other.name)) {
+            if (isContentDuplicate(store.hasCanonical(other.name))) {
                 index.onPicMapped(postId, slot, kind, picId, hash, bytes.size.toLong(), other.name)
                 log("  ↷ 排除重复内容 $name（与 ${other.name} 相同）")
                 return SlotResult.EXISTS
@@ -362,7 +394,8 @@ class CrawlSaver(
                 .url(url)
                 .header("User-Agent", "okhttp")
                 .build()
-            downloadClient.newCall(request).execute().use { resp ->
+            // 走统一重定向校验：CDN 跳转仍必须在微博域名白名单内（本请求不带 Cookie）
+            WeiboHttp.execute(downloadClient, request).use { resp ->
                 if (!resp.isSuccessful) return null to "HTTP ${resp.code}"
                 val body = resp.body ?: return null to "空响应"
                 // 先看响应声明的长度：旧实现是「先 body.bytes() 全读进内存，再判 64MB」——

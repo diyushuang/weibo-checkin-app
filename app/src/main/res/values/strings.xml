@@ -189,6 +189,7 @@
     <string name="settings_panel_token_hint">同步令牌（面板 → 设置 → 手机保活 → 生成）</string>
     <string name="settings_save">保存</string>
     <string name="settings_saved">已保存</string>
+    <string name="settings_panel_http_warn">当前使用 http:// 明文连接，Cookie 同步时登录凭据会以明文经过局域网；建议给面板配置 https 反代，或只在可信网络下使用。</string>
     <string name="settings_panel_note">配置后 App 每 6 小时把最新 Cookie 推送到面板，自动覆盖同微博号账号；留空则只在本地签到。</string>
     <string name="settings_behavior_title">行为</string>
     <string name="settings_live_gif">Live Photo 转 GIF（关闭则保存原始视频）</string>
@@ -238,6 +239,7 @@
     <string name="home_topics_idle">超话状态：点右上角「刷新超话」或点按本行查看</string>
     <string name="home_topics_loading">超话状态刷新中…</string>
     <string name="home_topics_failed">超话状态获取失败：%1$s</string>
+    <string name="home_probe_failed_fmt">探活失败：%1$s</string>
     <string name="home_topic_list_summary">共 %1$d 个超话 · 已签 %2$d · 待签 %3$d</string>
     <string name="home_topic_item_done">%1$s　—　已签</string>
     <string name="home_topic_item_pending">%1$s　—　待签</string>
@@ -660,4 +662,56 @@
     <string name="engage_repost_text_hint">关闭后执行空转发（平台允许转发附言留空）</string>
     <string name="engage_repost_empty_hint">已关闭转发文案：将执行空转发，部分超话或账号可能拒绝。</string>
     <string name="engage_like_no_text">点赞不需要文案，也不产生超话经验。</string>
+
+    <!-- 本地通知（签到结果 / 登录态 / 互动任务） -->
+    <string name="notify_channel_checkin">签到结果</string>
+    <string name="notify_channel_checkin_desc">每次签到完成后的结果摘要</string>
+    <string name="notify_channel_session">登录态</string>
+    <string name="notify_channel_session_desc">账号登录失效或即将到期</string>
+    <string name="notify_channel_engage">互动任务</string>
+    <string name="notify_channel_engage_desc">互动任务被暂停、失败或等待确认</string>
+    <string name="notify_checkin_ok_title">签到完成</string>
+    <string name="notify_checkin_fail_title">签到有失败项</string>
+    <string name="notify_checkin_summary">%1$d 个账号：成功 %2$d 个超话，失败 %3$d 项</string>
+    <string name="notify_session_title">登录态需要处理</string>
+    <string name="notify_session_text">%1$d 个账号登录态已失效，%2$d 个即将到期</string>
+    <string name="notify_engage_title">互动任务</string>
+    <string name="notify_engage_blocked_fmt">互动任务没有执行：%1$s</string>
+    <string name="notify_engage_result_fmt">本轮：成功 %1$d，失败 %2$d，结果未知 %3$d，待确认 %4$d</string>
+
+    <!-- 设置：每日定时签到 -->
+    <string name="settings_daily_checkin">每日定时签到</string>
+    <string name="settings_daily_checkin_desc">每天 08:00 左右自动签到一次（需要联网；系统省电策略可能推迟或跳过）</string>
+    <string name="settings_daily_checkin_note">默认关闭，只有打开这个开关后才会定时签到；打开时会申请通知权限，用来告知签到结果。</string>
+    <string name="settings_daily_checkin_failed">定时签到排期失败：%1$s</string>
+    <string name="settings_notif_denied">未授予通知权限：定时签到仍会执行，但结果通知不会显示</string>
+
+    <!-- 设置：数据与备份 -->
+    <string name="settings_data_title">数据与备份</string>
+    <string name="settings_data_note">导出的配置只包含抓取目标、开关与互动任务设置，不含账号、Cookie、密码或面板令牌。</string>
+    <string name="settings_export_config">导出配置</string>
+    <string name="settings_import_config">导入配置</string>
+    <string name="settings_export_diag">导出诊断包（脱敏）</string>
+    <string name="settings_export_ok">配置已导出</string>
+    <string name="settings_import_ok">已导入 %1$d 项设置</string>
+    <string name="settings_import_read_failed">无法读写所选文件</string>
+    <string name="settings_diag_ok">诊断包已导出</string>
+    <string name="settings_io_failed">操作失败：%1$s</string>
+
+    <!-- 签到统计 -->
+    <string name="cd_checkin_stats">签到统计</string>
+    <string name="checkin_stats_title">签到统计</string>
+    <string name="checkin_stats_subtitle">近 %1$d 天 · 按账号</string>
+    <string name="checkin_stats_refresh">刷新统计</string>
+    <string name="checkin_stats_empty_title">还没有签到历史</string>
+    <string name="checkin_stats_empty_msg">完成一次签到后，这里会显示连续天数与近 30 天记录</string>
+    <string name="checkin_stats_legend_ok">成功</string>
+    <string name="checkin_stats_legend_fail">失败 / 未完成</string>
+    <string name="checkin_stats_legend_none">无记录</string>
+    <string name="checkin_stats_uid_fmt">UID %1$s</string>
+    <string name="checkin_stats_streak_fmt">连续 %1$d 天</string>
+    <string name="checkin_stats_streak">连续</string>
+    <string name="checkin_stats_ok_days">成功</string>
+    <string name="checkin_stats_fail_days">失败</string>
+    <string name="checkin_stats_last_error_fmt">最近失败：%1$s</string>
 </resources>

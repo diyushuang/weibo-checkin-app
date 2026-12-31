@@ -79,9 +79,10 @@ object WeiboAuthApi {
             }
         }
         val jar = WeiboHttp.parseCookieString(cookie)
-        val result = WeiboHttp.client
-            .newCall(WeiboHttp.request("${WeiboHttp.BASE}/api/config", cookie))
-            .execute().use { resp ->
+        val result = WeiboHttp.execute(
+            WeiboHttp.client,
+            WeiboHttp.request("${WeiboHttp.BASE}/api/config", cookie),
+        ).use { resp ->
                 // 落在登录页 = 服务端明确拒绝这份 cookie（S11 信号，允许判死）
                 if (WeiboHttp.isLoginLanding(resp.request.url.toString())) {
                     throw WeiboHttp.WeiboException(
@@ -242,9 +243,10 @@ object WeiboAuthApi {
         // 1) 配置接口：主要为了 uid（以及拿不到 knownUid 时的兜底）
         if (uid.isEmpty()) {
             try {
-                WeiboHttp.client
-                    .newCall(WeiboHttp.request("${WeiboHttp.BASE}/api/config", cookie))
-                    .execute().use { resp ->
+                WeiboHttp.execute(
+                    WeiboHttp.client,
+                    WeiboHttp.request("${WeiboHttp.BASE}/api/config", cookie),
+                ).use { resp ->
                         if (resp.isSuccessful) {
                             val payload = JSONObject(resp.body?.string() ?: "{}")
                             val data = payload.optJSONObject("data") ?: JSONObject()
@@ -283,7 +285,7 @@ object WeiboAuthApi {
     /** m 站用户主页：`getIndex?type=uid`，昵称键名不固定，交给 [extractProfile] 容错。 */
     private fun mStationName(cookie: String, uid: String): String? = try {
         val url = "${WeiboHttp.BASE}/api/container/getIndex?type=uid&value=${WeiboHttp.q(uid)}"
-        WeiboHttp.client.newCall(WeiboHttp.request(url, cookie)).execute().use { resp ->
+        WeiboHttp.execute(WeiboHttp.client, WeiboHttp.request(url, cookie)).use { resp ->
             if (!resp.isSuccessful) return null
             val body = resp.body?.string().orEmpty()
             if (body.isBlank()) return null
@@ -324,7 +326,7 @@ object WeiboAuthApi {
             .header("X-Requested-With", "XMLHttpRequest")
             .header("Cookie", identity)
             .build()
-        WeiboHttp.client.newCall(req).execute().use { resp ->
+        WeiboHttp.execute(WeiboHttp.client, req).use { resp ->
             if (!resp.isSuccessful) return null
             val payload = WeiboHttp.parseJson(resp.body?.string() ?: "{}", "用户信息")
             if (payload.optInt("ok", 0) != 1) return null
@@ -346,10 +348,11 @@ object WeiboAuthApi {
         val domain = Regex("([A-Za-z][A-Za-z0-9_-]*)/?$").find(text.trimEnd('/'))
             ?.groupValues?.get(1) ?: return ""
         return try {
-            WeiboHttp.client.newCall(
+            WeiboHttp.execute(
+                WeiboHttp.client,
                 Request.Builder().url("${WeiboHttp.BASE}/n/$domain")
-                    .header("User-Agent", WeiboHttp.UA).build()
-            ).execute().use { resp ->
+                    .header("User-Agent", WeiboHttp.UA).build(),
+            ).use { resp ->
                 resp.request.url.toString().let { finalUrl ->
                     Regex("/u/(\\d+)").find(finalUrl)?.groupValues?.get(1) ?: ""
                 }

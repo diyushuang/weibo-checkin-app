@@ -251,7 +251,7 @@ fun GalleryTab(
             title = { Text(stringResource(R.string.single_pick_title, posts.size)) },
             text = {
                 LazyColumn(modifier = Modifier.heightIn(max = 400.dp)) {
-                    items(posts) { post ->
+                    items(posts, key = { it.bid }) { post ->
                         Text(
                             text = post.label,
                             style = MaterialTheme.typography.bodySmall,

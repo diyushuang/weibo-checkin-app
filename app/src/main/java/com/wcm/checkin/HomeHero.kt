@@ -1,5 +1,7 @@
 package com.wcm.checkin
 
+import androidx.compose.runtime.Immutable
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 
 /** 首页 Hero 卡的渲染状态，由 `HomeViewModel` 每次状态变化时整体重建。 */
+@Immutable
 data class HomeHeroUiState(
     val ringValue: String = "",
     val pendingValue: String = "",

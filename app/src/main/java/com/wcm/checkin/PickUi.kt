@@ -1,8 +1,11 @@
 package com.wcm.checkin
 
+import androidx.compose.runtime.Immutable
+
 /**
  * 选图页的 UI 状态模型（图项、整页状态）。
  */
+@Immutable
 data class PickItemUi(
     val picId: String,
     val thumbUrl: String,
@@ -12,6 +15,7 @@ data class PickItemUi(
     val selected: Boolean,
 )
 
+@Immutable
 data class PickUiState(
     val items: List<PickItemUi> = emptyList(),
     val loading: Boolean = false,

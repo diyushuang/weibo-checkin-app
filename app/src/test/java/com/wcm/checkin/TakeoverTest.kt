@@ -114,7 +114,7 @@ class TakeoverTest {
         val idx = index()
         val files = (1..1000).map { i ->
             // 同名文件大小必须一致，否则会被判成「size 撞车」而触发哈希
-            Takeover.Candidate(String.format("%s_%02d.jpg", p, i % 90 + 1), 1000L + (i % 90))
+            Takeover.Candidate(String.format(java.util.Locale.US, "%s_%02d.jpg", p, i % 90 + 1), 1000L + (i % 90))
         }
         var hashCalls = 0
         val report = Takeover.claimAll(files, idx) { hashCalls++; "h" }

@@ -292,6 +292,11 @@ class CrawlEngine(
         return CrawlDate.epochSecOf(t.first, t.second) ?: 0L
     }
 
+    /**
+     * 文件名里的时刻固定按**东八区**（微博服务端与界面展示口径），与 [CrawlDate] 的
+     * 日期部分一致。注意签到/统计的日期键用的是设备本地时区（见 `EngageSchedule.dayKey`）：
+     * 设备不在东八区时，文件名时间与界面日期可能相差数小时，这是有意为之（文件名跟微博时间走）。
+     */
     fun prefixOf(at: Long, label: String): String {
         if (at <= 0L) return AssetName.unknownPrefix(label)
         val d = CrawlDate.dateOf(at)

@@ -1,5 +1,7 @@
 package com.wcm.checkin
 
+import androidx.compose.runtime.Immutable
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -26,6 +28,7 @@ import androidx.compose.ui.unit.dp
  * 凭证由 `CredentialVault` 用 Keystore 加密落盘，本对话框只收集输入并转成事件，
  * 不碰加解密，也不把密码写进任何日志或状态快照。
  */
+@Immutable
 data class ReloginDialogUi(
     val uid: String,
     val statusText: String,

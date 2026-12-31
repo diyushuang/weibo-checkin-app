@@ -1,20 +1,23 @@
 package com.wcm.checkin
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
  * 远程图片加载（v0.9.11 引入，v0.9.14 修复）。
  *
  * 与 [ThumbLoader]（本地 SAF 文件）的分工：这里的输入是微博 CDN 的 URL。
- * 内存 LruCache（上限对齐 ThumbLoader 的 maxMemory/8），**不做磁盘缓存** ——
- * 预览图是 orj360 量级的小图，浏览行为一次性很强，磁盘缓存的收益配不上
- * 「再占一块存储」的复杂度；重复浏览命中内存缓存即可。
+ * 内存 LruCache（上限对齐 ThumbLoader 的 maxMemory/8）+ **磁盘 LRU**（cacheDir 下
+ * `remote_thumbs/`，上限 48MB、按最近访问时间淘汰）：重启 App 或隔一段时间重进
+ * 浏览页时不用把所有小图重新从 CDN 拉一遍。写盘只缓存 HTTP 成功的字节，403/HTML
+ * 等失败响应不会落盘；内存命中时仍要更新磁盘文件的 mtime，保证淘汰顺序按最近使用。
  *
  * ## 为什么 v0.9.13 之前是一屏空白
  *
@@ -65,6 +68,22 @@ object RemoteThumb {
         .callTimeout(45, TimeUnit.SECONDS)
         .build()
 
+    /** 磁盘缓存目录（WcmApp 启动时注入 applicationContext 后可用）；未初始化则只走内存。 */
+    @Volatile private var diskDir: File? = null
+
+    /** 磁盘缓存上限与淘汰目标：超过上限时一次淘汰到 80%，避免每写一张就扫目录。 */
+    private const val DISK_MAX_BYTES = 48L * 1024 * 1024
+    private const val DISK_TARGET_BYTES = 38L * 1024 * 1024
+    private const val DISK_PRUNE_INTERVAL_MS = 5 * 60_000L
+    @Volatile private var lastPruneAt = 0L
+
+    /** 在 Application.onCreate 调用一次；目录在 cacheDir 下，系统清缓存时随之释放。 */
+    fun init(context: Context) {
+        val dir = File(context.applicationContext.cacheDir, "remote_thumbs")
+        if (!dir.exists()) dir.mkdirs()
+        diskDir = dir
+    }
+
     private val cache: LruCache<String, Bitmap> by lazy {
         object : LruCache<String, Bitmap>(cacheKb()) {
             override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
@@ -85,11 +104,76 @@ object RemoteThumb {
         // 加载（全屏预览）。只按 URL 做 key 会让后到的 360 小图直接把 2048 大图
         // 顶掉，全屏打开就是一张糊图。
         val key = "$reqSize|$url"
-        cache.get(key)?.let { return it }
+        cache.get(key)?.let { bmp ->
+            // 内存命中也刷新 mtime：LRU 淘汰要按「最近被看过」而不是「最近下载」
+            withContext(io) { diskFile(key)?.setLastModified(System.currentTimeMillis()) }
+            return bmp
+        }
+
+        // 磁盘缓存只存原始字节（体积小于解码后的 Bitmap），命中后重新采样解码
+        val file = diskFile(key)
+        if (file != null) {
+            val diskBytes = withContext(io) {
+                if (file.isFile && file.length() in 1..maxBytes) runCatching { file.readBytes() }.getOrNull()
+                else null
+            }
+            if (diskBytes != null) {
+                decodeSampled(diskBytes, reqSize)?.let { bmp ->
+                    cache.put(key, bmp)
+                    withContext(io) { file.setLastModified(System.currentTimeMillis()) }
+                    return bmp
+                }
+            }
+        }
+
         val bytes = withContext(io) { fetch(url, maxBytes) } ?: return null
         val bmp = decodeSampled(bytes, reqSize) ?: return null
         cache.put(key, bmp)
+        // 写盘失败不影响本次展示（下次重新下载即可），所以放在 finally 之外单独吞掉
+        withContext(io) { writeDisk(file, bytes) }
         return bmp
+    }
+
+    private fun diskFile(key: String): File? {
+        val dir = diskDir ?: return null
+        return File(dir, Hashing.sha256Hex128(key.toByteArray(Charsets.UTF_8)) + ".bin")
+    }
+
+    /** 临时文件 + rename 原子落盘，避免进程被杀留下半张图被当成有效缓存。 */
+    private fun writeDisk(file: File?, bytes: ByteArray) {
+        if (file == null) return
+        try {
+            val dir = file.parentFile ?: return
+            if (!dir.exists()) dir.mkdirs()
+            val tmp = File(dir, file.name + ".tmp")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(file)) {
+                file.delete()
+                if (!tmp.renameTo(file)) {
+                    tmp.delete()
+                    return
+                }
+            }
+            pruneDisk(dir)
+        } catch (e: Exception) {
+            // 磁盘满 / 缓存目录被系统清理：只是退化成无磁盘缓存，不影响功能
+            Log.w(TAG, "缩略图缓存写入失败 ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** 周期性检查：总量超上限时按 mtime 从旧到新删到目标水位。调用方已在 io 线程。 */
+    private fun pruneDisk(dir: File) {
+        val now = System.currentTimeMillis()
+        if (now - lastPruneAt < DISK_PRUNE_INTERVAL_MS) return
+        lastPruneAt = now
+        val files = dir.listFiles() ?: return
+        var total = files.sumOf { it.length() }
+        if (total <= DISK_MAX_BYTES) return
+        for (f in files.sortedBy { it.lastModified() }) {
+            if (total <= DISK_TARGET_BYTES) break
+            total -= f.length()
+            f.delete()
+        }
     }
 
     /**
@@ -104,7 +188,8 @@ object RemoteThumb {
                 .header("Referer", REFERER)
                 .header("Accept", "image/*,*/*;q=0.8")
                 .build()
-            client.newCall(req).execute().use { resp ->
+            // 走统一重定向校验：CDN 跨 host 跳转仍必须在微博域名白名单内
+            WeiboHttp.execute(client, req).use { resp ->
                 if (!resp.isSuccessful) {
                     // 403 基本就是热链保护（Referer/UA 变了），留一行日志便于下次定位
                     Log.w(TAG, "图片 HTTP ${resp.code}：$rawUrl")

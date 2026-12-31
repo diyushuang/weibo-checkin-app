@@ -31,6 +31,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun TopicTab(viewModel: TopicViewModel, onGoHome: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    // 提前用 stringResource 取好：LaunchedEffect 里不能重组感知配置变化
+    val topicOpenFail = stringResource(R.string.topic_open_fail)
     var textDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     OnResume { viewModel.onShown() }
@@ -52,7 +54,7 @@ fun TopicTab(viewModel: TopicViewModel, onGoHome: () -> Unit) {
                         context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
                     } catch (e: Exception) {
                         Toast.makeText(
-                            context, context.getString(R.string.topic_open_fail), Toast.LENGTH_SHORT,
+                            context, topicOpenFail, Toast.LENGTH_SHORT,
                         ).show()
                     }
                 }

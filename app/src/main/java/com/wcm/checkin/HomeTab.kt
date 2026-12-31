@@ -53,18 +53,21 @@ fun HomeTab(
     onOpenLogin: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenTopics: (String?) -> Unit,
+    onOpenStats: () -> Unit,
     onSetBadge: (Int?) -> Unit,
 ) {
     val pagePad = dimensionResource(R.dimen.page_padding_horizontal)
-    val hero by viewModel.hero.collectAsStateWithLifecycle()
-    val accounts by viewModel.accounts.collectAsStateWithLifecycle()
-    val cookie by viewModel.cookie.collectAsStateWithLifecycle()
-    val log by viewModel.log.collectAsStateWithLifecycle()
-    val header by viewModel.header.collectAsStateWithLifecycle()
-    val run by viewModel.run.collectAsStateWithLifecycle()
-    val topicsDialog by viewModel.topicsDialog.collectAsStateWithLifecycle()
-    val reloginDialog by viewModel.reloginDialog.collectAsStateWithLifecycle()
-    val badge by viewModel.badge.collectAsStateWithLifecycle()
+    // 整屏一个状态快照（HomeViewModel.uiState）：9 条内部流合成一条，避免半帧不一致
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val hero = state.hero
+    val accounts = state.accounts
+    val cookie = state.cookie
+    val log = state.log
+    val header = state.header
+    val run = state.run
+    val topicsDialog = state.topicsDialog
+    val reloginDialog = state.reloginDialog
+    val badge = state.badge
 
     val context = LocalContext.current
     var messageDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -94,6 +97,11 @@ fun HomeTab(
         title = header.greeting,
         subtitle = header.today,
         actions = {
+            WcmTopBarAction(
+                icon = R.drawable.ic_stats,
+                description = stringResource(R.string.cd_checkin_stats),
+                onClick = onOpenStats,
+            )
             WcmTopBarAction(
                 icon = R.drawable.ic_refresh,
                 description = refreshDesc,

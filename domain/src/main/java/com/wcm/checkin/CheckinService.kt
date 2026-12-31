@@ -56,6 +56,9 @@ class CheckinService(
      *   每个账号的 cookie / lastResult，调用方结束时的 mergeSave 负责落盘。
      * @param onTopics 每拉到一份超话列表就回调一次（UI 更新内存快照并重绘）。
      * @param pause 账号之间的随机间隔；测试可注入 no-op。
+     * @param deadlineAt 本轮截止时刻（epoch ms）；到点后不再开新账号，剩余留待下次。
+     *   前台调用不传（默认无限）；后台定时签到受 `CoroutineWorker` 10 分钟硬限制，
+     *   由调用方传入一个留了收尾余量的截止时刻。
      */
     suspend fun runAll(
         ctx: Context,
@@ -65,11 +68,22 @@ class CheckinService(
         onAccountDone: () -> Unit = {},
         cookieDeadText: String = "Cookie 已失效，请删除后重新添加账号",
         pause: suspend (Long) -> Unit = { delay(it) },
+        deadlineAt: Long = Long.MAX_VALUE,
     ): List<AccountOutcome> {
         val outcomes = ArrayList<AccountOutcome>(accounts.size)
-        accounts.forEachIndexed { index, acc ->
+        // 用 for + break（不能用 forEachIndexed + return@forEachIndexed：那只跳过当前迭代，
+        // 剩余每个账号都会再打一遍「时间预算用尽」的日志）
+        for ((index, acc) in accounts.withIndex()) {
+            if (System.currentTimeMillis() >= deadlineAt) {
+                log("  ⏳ 本轮时间预算用尽，剩余 ${accounts.size - index} 个账号留待下次")
+                break
+            }
             if (index > 0) pause(Random.nextLong(2000, 5000))
-            outcomes.add(runAccount(ctx, acc, log, onTopics, cookieDeadText, pause))
+            if (System.currentTimeMillis() >= deadlineAt) {
+                log("  ⏳ 本轮时间预算用尽，剩余 ${accounts.size - index} 个账号留待下次")
+                break
+            }
+            outcomes.add(runAccount(ctx, acc, log, onTopics, cookieDeadText, pause, deadlineAt))
             onAccountDone()
         }
         return outcomes
@@ -89,6 +103,7 @@ class CheckinService(
         onTopics: (uid: String, topics: List<WeiboTopicApi.Topic>) -> Unit = { _, _ -> },
         cookieDeadText: String = "Cookie 已失效，请删除后重新添加账号",
         pause: suspend (Long) -> Unit = { delay(it) },
+        deadlineAt: Long = Long.MAX_VALUE,
     ): AccountOutcome {
         val name = acc.name.ifEmpty { acc.uid }
         log("── $name ──")
@@ -140,7 +155,14 @@ class CheckinService(
                 // 否则首页仍显示「今日已签 0/4」，和日志里的「签到 4/4」自相矛盾
                 // （真机实测踩到：日志 4/4，首页 0/4）。
                 val signed = LinkedHashSet<String>()
+                var budgetHit = false
                 for (topic in pending) {
+                    if (System.currentTimeMillis() >= deadlineAt) {
+                        // 后台单轮有时间上限：到点就收手，已签的照常记成功，剩下的下次再签
+                        budgetHit = true
+                        log("  ⏳ 时间预算用尽，剩余 ${pending.size - ok - fail} 个超话留待下次")
+                        break
+                    }
                     pause(Random.nextLong(3000, 8000))
                     try {
                         if (WeiboTopicApi.sign(session, topic.scheme ?: "", verify.st)) {
@@ -168,7 +190,8 @@ class CheckinService(
                 noteResult(
                     ctx, acc,
                     "签到 $ok/${pending.size}" +
-                        (if (fail > 0) "（失败 $fail）" else "") + " · ${now()}",
+                        (if (fail > 0) "（失败 $fail）" else "") +
+                        (if (budgetHit) "（时间不足，未完成）" else "") + " · ${now()}",
                 )
                 log("  小结：${acc.lastResult}")
                 return AccountOutcome(acc.uid, ok = ok, failed = fail, pending = pending.size)

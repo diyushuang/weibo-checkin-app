@@ -30,7 +30,7 @@ sealed interface RemotePreviewEvent {
  */
 @HiltViewModel
 class RemotePreviewViewModel @Inject constructor(
-    @ApplicationContext private val ctx: Context,
+    @param:ApplicationContext private val ctx: Context,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(RemotePreviewUiState())

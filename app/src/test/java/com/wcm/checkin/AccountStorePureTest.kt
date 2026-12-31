@@ -303,4 +303,32 @@ class AccountStorePureTest {
         val picked = CrawlSettings.selectTargets(targets(), setOf("9999"))
         assertTrue(picked.isEmpty())
     }
+
+    // ---------- 加密降级恢复（F-04 回归） ----------
+
+    @Test
+    fun needsSealMigration_retriesAfterDegradedPlaintext() {
+        assertTrue("从未迁移过要跑", AccountStore.needsSealMigration(sealed = false, degraded = false))
+        assertTrue("降级写过明文 → 密钥恢复后必须重封", AccountStore.needsSealMigration(sealed = true, degraded = true))
+        org.junit.Assert.assertFalse(
+            "已封存且无降级 → 不必每次启动都全表重写",
+            AccountStore.needsSealMigration(sealed = true, degraded = false),
+        )
+    }
+
+    @Test
+    fun hasPlaintextCookies_detectsUnsealedRows() {
+        val plain = AccountStore.serializeAccounts(
+            listOf(acc("1001", cookie = "SUB=plain")),
+            sealCookie = { it },
+        )
+        assertTrue(AccountStore.hasPlaintextCookies(plain))
+
+        val sealed = AccountStore.serializeAccounts(
+            listOf(acc("1001", cookie = "SUB=plain")),
+            sealCookie = { "v1:aXY=:Y2lwaGVy" },
+        )
+        org.junit.Assert.assertFalse(AccountStore.hasPlaintextCookies(sealed))
+        org.junit.Assert.assertFalse(AccountStore.hasPlaintextCookies("[]"))
+    }
 }

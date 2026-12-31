@@ -23,16 +23,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 
 /**
  * 文案库子页：预设导入 + 手动录入 + 批量粘贴导入 + 跨库导入 + 空白转发条目 + 分类筛选 + 编辑。
@@ -52,7 +54,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 fun EngageTextScreen(viewModel: EngageViewModel, kind: TextKind, onBack: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
 
     var newBody by remember { mutableStateOf("") }
     var newCategory by remember { mutableStateOf("") }
@@ -258,8 +261,17 @@ fun EngageTextScreen(viewModel: EngageViewModel, kind: TextKind, onBack: () -> U
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             WcmTextButton(onClick = {
-                                val text = clipboard.getText()?.text.orEmpty()
-                                if (text.isNotEmpty()) importRaw = text
+                                scope.launch {
+                                    val entry = clipboard.getClipEntry()
+                                    val text = entry?.clipData?.let { clip ->
+                                        if (clip.itemCount > 0) {
+                                            clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
+                                        } else {
+                                            ""
+                                        }
+                                    }.orEmpty()
+                                    if (text.isNotEmpty()) importRaw = text
+                                }
                             }) { Text(stringResource(R.string.engage_texts_paste)) }
                             Spacer(Modifier.weight(1f))
                             WcmTextButton(

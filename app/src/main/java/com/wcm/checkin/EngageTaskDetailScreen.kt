@@ -31,7 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
@@ -351,7 +351,9 @@ private fun RunStatusCard(
 ) {
     val summary = state.summaryOf(action)
     val progress = state.progress
-    val runningThis = state.running && progress?.action == action
+    // 只有「这一轮正在跑的动作 == 当前卡片动作」才展示进度条；takeIf 顺带把
+    // progress 收窄成非空，避免 `runningThis && progress != null` 的恒真判断。
+    val activeProgress = progress?.takeIf { state.running && it.action == action }
 
     SectionBlock(stringResource(R.string.engage_task_status)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -395,10 +397,10 @@ private fun RunStatusCard(
             )
         }
 
-        if (runningThis && progress != null) {
+        if (activeProgress != null) {
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(
-                progress = { progress.fraction },
+                progress = { activeProgress.fraction },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp),
@@ -406,12 +408,12 @@ private fun RunStatusCard(
             Spacer(Modifier.height(4.dp))
             Text(
                 buildString {
-                    append(progress.done).append("/").append(progress.total)
-                    val waitLeft = progress.waitUntilMs - nowMs.value
+                    append(activeProgress.done).append("/").append(activeProgress.total)
+                    val waitLeft = activeProgress.waitUntilMs - nowMs.value
                     if (waitLeft > 0) {
                         append(stringResource(R.string.engage_wait_fmt, (waitLeft + 999) / 1000))
-                    } else if (progress.stage.isNotEmpty()) {
-                        append(stringResource(R.string.engage_eta_fmt, progress.stage))
+                    } else if (activeProgress.stage.isNotEmpty()) {
+                        append(stringResource(R.string.engage_eta_fmt, activeProgress.stage))
                     }
                 },
                 style = MaterialTheme.typography.bodySmall,

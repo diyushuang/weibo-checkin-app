@@ -1,6 +1,7 @@
 package com.wcm.checkin
 
 import android.util.Log
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -60,10 +61,77 @@ object WeiboHttp {
     /** 登录页额外放行的新浪域（护照 / SSO / 跨域分发都在这些域下）。 */
     private val LOGIN_SINA_HOSTS = listOf("sina.com.cn", "sina.cn", "sina.com")
 
+    /**
+     * 公共 client：**不自动跟随重定向**。
+     *
+     * OkHttp 跨 host 重定向时只剥离 `Authorization`，不会剥离调用方手工设置的
+     * `Cookie` 头（本文件 [request]/[desktopRequest]/[ajaxRequest]/[formRequest]
+     * 都是直接写 `Cookie` 头）。自动跟随会把整串登录态（含 SUB）带到白名单之外的
+     * 地址。所有请求统一走 [execute]，由它逐跳校验目标是否仍在 [weiboUrl] 白名单内。
+     */
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .callTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
+
+    /** 单次请求最多跟随几跳重定向。 */
+    private const val MAX_REDIRECTS = 5
+
+    /**
+     * 发请求并手动跟随重定向：每一跳都必须重新通过 [weiboUrl]（https + 微博域名白名单）。
+     *
+     * - 目标不在白名单 / 非 https：抛 [WeiboException]，不发出这一跳；
+     * - 跨 host 跳转：移除 `Cookie` 头（登录墙跳 `passport.*` 不需要带凭据）；
+     * - 301/302/303 对 POST 按浏览器语义改为 GET 并丢弃请求体；
+     * - 每一跳的响应都会并入 [session] 的 Set-Cookie（若有）。
+     *
+     * 不跟随重定向的调用方（如 `PanelApi`）仍可直接用 `client.newCall(...)`。
+     */
+    fun execute(
+        client: OkHttpClient,
+        request: Request,
+        session: WeiboSession? = null,
+        maxRedirects: Int = MAX_REDIRECTS,
+    ): Response {
+        var req = request
+        var hops = 0
+        while (true) {
+            val resp = client.newCall(req).execute()
+            session?.absorb(resp)
+            if (!resp.isRedirect) return resp
+            val code = resp.code
+            val location = resp.header("Location")
+            resp.close()
+            if (location.isNullOrBlank()) {
+                throw WeiboException("请求被重定向（HTTP $code）但缺少 Location", httpCode = code)
+            }
+            val resolved = req.url.resolve(location)?.toString()
+                ?: throw WeiboException("重定向地址非法（HTTP $code）", httpCode = code)
+            val safe = try {
+                weiboUrl(resolved)
+            } catch (e: WeiboException) {
+                // 只报 host，不带完整 URL（可能含 ticket / 查询参数）
+                val target = resolved.substringAfter("://", resolved).substringBefore('/').substringBefore('?')
+                throw WeiboException("重定向目标不在微博白名单内（HTTP $code → $target）", httpCode = code)
+            }
+            hops++
+            if (hops > maxRedirects) {
+                throw WeiboException("重定向次数过多（超过 $maxRedirects 跳）", httpCode = code)
+            }
+            val nextUrl = safe.toHttpUrlOrNull()
+                ?: throw WeiboException("重定向地址非法（HTTP $code）", httpCode = code)
+            val builder = req.newBuilder().url(nextUrl)
+            if (!req.url.host.equals(nextUrl.host, ignoreCase = true)) {
+                builder.removeHeader("Cookie")
+            }
+            if (req.method == "POST" && (code == 301 || code == 302 || code == 303)) {
+                builder.get().removeHeader("Content-Type")
+            }
+            req = builder.build()
+        }
+    }
 
     /**
      * 拼进 URL 的 id 一律过一遍编码。
@@ -352,7 +420,7 @@ object WeiboHttp {
     /** 发请求并让会话吸收响应里的 Set-Cookie（业务接口统一走这个入口）。 */
     internal fun call(url: String, session: WeiboSession, desktop: Boolean = false): Response {
         val req = if (desktop) desktopRequest(url, session.cookie) else request(url, session.cookie)
-        return client.newCall(req).execute().also { session.absorb(it) }
+        return execute(client, req, session)
     }
 
     /** 桌面 UA 的请求（Web 端 ajax 接口用）。 */
@@ -440,7 +508,7 @@ object WeiboHttp {
         xsrf: String,
     ): Response {
         val req = formRequest(url, session.cookie, form, referer, xsrf)
-        return client.newCall(req).execute().also { session.absorb(it) }
+        return execute(client, req, session)
     }
 
     /**

@@ -37,7 +37,7 @@ sealed interface TopicEvent {
  */
 @HiltViewModel
 class TopicViewModel @Inject constructor(
-    @ApplicationContext private val ctx: Context,
+    @param:ApplicationContext private val ctx: Context,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TopicUiState())

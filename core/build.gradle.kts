@@ -1,8 +1,8 @@
 plugins {
-    id("com.android.library")
-    id("org.jetbrains.kotlin.android")
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.kotlin.android)
     // 结构复杂度门禁：只跑三条规则，配置共享见 core/config/detekt/detekt.yml
-    id("io.gitlab.arturbosch.detekt")
+    alias(libs.plugins.detekt)
 }
 
 detekt {
@@ -28,8 +28,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
+    // KGP 2.2：kotlinOptions 已废弃，统一迁到 compilerOptions DSL
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
     lint {
         // NewApi 是硬错误：用了高于 minSdk 的 API 一律构建期拦下。
@@ -44,18 +47,18 @@ android {
 }
 
 dependencies {
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    coreLibraryDesugaring(libs.desugar)
 
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation(libs.kotlinx.coroutines.android)
 
     // 微博客户端（WeiboHttp / Weibo*Api）随模型一起沉到 core：
     // 它们是「无状态、不碰 prefs 的纯网络与解析」，属于共享内核，
     // 让 :domain 只依赖 :core 就能发请求，不必为每个接口再造一层端口。
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation(libs.okhttp)
     // GuestSession / LivePhotoConverter 用了 core-ktx 的 edit{} 与 scale()
-    implementation("androidx.core:core-ktx:1.15.0")
+    implementation(libs.androidx.core.ktx)
     // core-ktx 会传递 lifecycle-runtime 2.6.2，本地缓存只有 2.8.7（与其他模块对齐）
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation(libs.androidx.lifecycle.runtime.ktx)
     // 同理：core-ktx 传递 profileinstaller 1.3.1，与 data/domain 的 1.4.0 对齐
-    implementation("androidx.profileinstaller:profileinstaller:1.4.0")
+    implementation(libs.androidx.profileinstaller)
 }

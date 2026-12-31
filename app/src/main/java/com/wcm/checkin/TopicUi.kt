@@ -1,5 +1,7 @@
 package com.wcm.checkin
 
+import androidx.compose.runtime.Immutable
+
 /**
  * 超话页的 UI 状态模型（筛选、排序、账号 chip、行、整页状态）。
  *
@@ -10,10 +12,13 @@ enum class TopicFilter { ALL, PENDING, DONE, LEVEL7 }
 
 enum class TopicSort { PENDING_FIRST, LEVEL_DESC, NAME }
 
+@Immutable
 data class TopicPillUi(val uid: String, val label: String, val selected: Boolean)
 
+@Immutable
 data class TopicFilterUi(val filter: TopicFilter, val label: String, val selected: Boolean)
 
+@Immutable
 data class TopicRowUi(
     val uid: String,
     val key: String,
@@ -29,6 +34,7 @@ data class TopicRowUi(
     val detailLoading: Boolean = false,
 )
 
+@Immutable
 data class TopicUiState(
     val pills: List<TopicPillUi> = emptyList(),
     val filters: List<TopicFilterUi> = emptyList(),

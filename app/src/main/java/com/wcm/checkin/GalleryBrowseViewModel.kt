@@ -34,7 +34,7 @@ sealed interface GalleryBrowseEvent {
 /** 图库浏览状态与编排（route 版）。 */
 @HiltViewModel
 class GalleryBrowseViewModel @Inject constructor(
-    @ApplicationContext private val ctx: Context,
+    @param:ApplicationContext private val ctx: Context,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(GalleryBrowseUiState())

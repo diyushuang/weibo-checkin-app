@@ -38,16 +38,53 @@ import androidx.compose.ui.unit.dp
  *
  * 主题不在这里 —— `WcmTheme` 已抽到同包的 `Theme.kt`。
  */
+/** 面板表单的回调（地址 / 令牌 / 保存）。 */
+class SettingsFormActions(
+    val onUrlChange: (String) -> Unit,
+    val onTokenChange: (String) -> Unit,
+    val onSave: () -> Unit,
+)
+
+/** 开关组的回调。 */
+class SettingsToggleActions(
+    val onAutoOnOpenChange: (Boolean) -> Unit,
+    val onCrawlGifChange: (Boolean) -> Unit,
+    val onAutoReloginChange: (Boolean) -> Unit,
+    val onDailyCheckinChange: (Boolean) -> Unit,
+)
+
+/** 数据区的回调（导出配置 / 导入配置 / 导出诊断包）。 */
+class SettingsDataActions(
+    val onExportConfig: () -> Unit,
+    val onImportConfig: () -> Unit,
+    val onExportDiagnostics: () -> Unit,
+)
+
+/**
+ * 设置页的交互回调集合：按区域分成三组（表单 / 开关 / 数据），
+ * 每组都 ≤ 4 个 lambda，避免一长串参数（detekt LongParameterList 也不喜欢）。
+ */
+class SettingsActions(
+    val form: SettingsFormActions,
+    val toggles: SettingsToggleActions,
+    val data: SettingsDataActions,
+)
+
 @Composable
 fun SettingsScreen(
     state: SettingsUiState,
-    onUrlChange: (String) -> Unit,
-    onTokenChange: (String) -> Unit,
-    onSave: () -> Unit,
-    onAutoOnOpenChange: (Boolean) -> Unit,
-    onCrawlGifChange: (Boolean) -> Unit,
-    onAutoReloginChange: (Boolean) -> Unit,
+    actions: SettingsActions,
 ) {
+    val onUrlChange = actions.form.onUrlChange
+    val onTokenChange = actions.form.onTokenChange
+    val onSave = actions.form.onSave
+    val onAutoOnOpenChange = actions.toggles.onAutoOnOpenChange
+    val onCrawlGifChange = actions.toggles.onCrawlGifChange
+    val onAutoReloginChange = actions.toggles.onAutoReloginChange
+    val onDailyCheckinChange = actions.toggles.onDailyCheckinChange
+    val onExportConfig = actions.data.onExportConfig
+    val onImportConfig = actions.data.onImportConfig
+    val onExportDiagnostics = actions.data.onExportDiagnostics
     val pagePad = dimensionResource(R.dimen.page_padding_horizontal)
     WcmPage(
         title = stringResource(R.string.page_settings_title),
@@ -89,6 +126,15 @@ fun SettingsScreen(
                     onCheckedChange = onAutoOnOpenChange,
                 )
                 WcmDivider()
+                // 每日定时签到：默认关闭；只有用户在这里打开后才会排期执行
+                SwitchRow(
+                    title = stringResource(R.string.settings_daily_checkin),
+                    desc = stringResource(R.string.settings_daily_checkin_desc),
+                    note = stringResource(R.string.settings_daily_checkin_note),
+                    checked = state.dailyCheckin,
+                    onCheckedChange = onDailyCheckinChange,
+                )
+                WcmDivider()
                 SwitchRow(
                     title = stringResource(R.string.settings_live_gif),
                     desc = stringResource(R.string.settings_live_gif_desc),
@@ -103,6 +149,28 @@ fun SettingsScreen(
                     checked = state.autoRelogin,
                     onCheckedChange = onAutoReloginChange,
                 )
+            }
+
+            Spacer(Modifier.height(WcmSpace.section))
+            WcmSectionLabel(stringResource(R.string.settings_data_title))
+            WcmCard {
+                Text(
+                    text = stringResource(R.string.settings_data_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorResource(R.color.ink_3),
+                )
+                Spacer(Modifier.height(WcmSpace.cardGap))
+                WcmOutlinedButton(onClick = onExportConfig, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.settings_export_config))
+                }
+                Spacer(Modifier.height(8.dp))
+                WcmOutlinedButton(onClick = onImportConfig, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.settings_import_config))
+                }
+                Spacer(Modifier.height(8.dp))
+                WcmOutlinedButton(onClick = onExportDiagnostics, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.settings_export_diag))
+                }
             }
 
             Spacer(Modifier.height(WcmSpace.section))
@@ -147,6 +215,16 @@ private fun PanelCard(
             },
             modifier = Modifier.fillMaxWidth(),
         )
+        if (error == null && state.panelUrl.trim().startsWith("http://", ignoreCase = true)) {
+            // 面板地址是 http:// 时，同步请求会把含 SUB 的 Cookie 明文 POST 到局域网；
+            // 应用层只允许私网 http，但同网段仍可被嗅探，这里明确告知用户风险。
+            Text(
+                text = stringResource(R.string.settings_panel_http_warn),
+                style = MaterialTheme.typography.bodySmall,
+                color = colorResource(R.color.danger_text),
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
         Spacer(Modifier.height(WcmSpace.cardGap))
         OutlinedTextField(
             value = state.panelToken,

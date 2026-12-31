@@ -1,6 +1,6 @@
 # 测试策略与覆盖率
 
-> 适用版本：`0.16.1`（versionCode 48）
+> 适用版本：`0.18.0`（versionCode 50）
 > 本文回答三个问题：**现在测了什么**、**为什么长期测不到编排层**、**下一步补什么**。
 > 结构与分层见 [`architecture.md`](architecture.md)，历史审查结论见
 > [`review/code-audit-2026-11-20.md`](review/code-audit-2026-11-20.md)。
@@ -9,9 +9,11 @@
 
 **用例数量很漂亮，分布是失衡的。** 审查时 593 个用例几乎全压在纯函数上，而真正会写盘、
 会发写请求、会改账号表的编排服务长期零测试——不是因为"不重要"，而是因为
-**它们的依赖形态让 JVM 单测够不到**。2026-11-20 修复批次后 603 个用例、0.16.0 后 639 个、0.16.1 后 663 个，编排层热点
-（`CheckinService` / `AutoRelogin` / `EngageService` 全链路）已按第 5 节思路补上，
-抓取链路（`CrawlSaver` / 两个 Crawler）仍是第 5 节列出的下一个目标。
+**它们的依赖形态让 JVM 单测够不到**。2026-11-20 修复批次后 603 个用例、0.16.0 后 639 个、0.16.1 后 663 个、0.17.0 后 679 个（48 类）、0.18.0 后 728 个（59 类，含上线审查整改新增 25 例），编排层热点
+（`CheckinService` / `AutoRelogin` / `EngageService` 全链路）已按第 5 节思路补上；
+0.17.0 又补掉了 §5 的前三条（`CrawlSaver` 去重判定、`CrawlService` 单闸门、
+`AccountStore.verifySealedMigration`），**下一个目标是 `AlbumCrawler` / `TimelineCrawler` /
+`CrawlEngine` 与 `EngageStore`**。
 
 ## 2. 什么是「测试结构失衡」
 
@@ -59,10 +61,12 @@ class CheckinService(
 
 | 指标 | 数值 |
 | --- | --- |
-| 行覆盖 | **4,267 / 16,766 ≈ 25.5%**（审查时 22.5%；0.16.0 新增预设包与文案编辑，分母 16,302→16,766） |
-| 分支覆盖 | 2,548 / 13,656 ≈ 18.7% |
-| 方法覆盖 | 1,120 / 3,883 ≈ 28.8% |
-| 单测 | **663 用例 / 46 类 / 0 失败 / 0 跳过**（0.16.1 实测；0.16.0 为 639 / 41 类） |
+| 行覆盖 | **4,861 / 18,231 ≈ 26.7%**（0.18.0 审查整改后实测） |
+| 分支覆盖 | 2,900 / 16,220 ≈ 17.9% |
+| 方法覆盖 | 1,247 / 4,184 ≈ 29.8% |
+| 单测 | **728 用例 / 59 类 / 0 失败 / 0 跳过**（0.18.0 审查整改后实测） |
+| `:domain` 行覆盖 | **40.4%**（`coverageGate` 口径；底线 40%，目标 60%） |
+| 关键类聚合行覆盖 | **96.6%**（2,478 / 2,566；`coverageGate` 第二道门禁，底线 90%） |
 
 按类看，风险最高的几处（本轮变化在前）：
 
@@ -75,25 +79,25 @@ class CheckinService(
 | `AutoRelogin` | 37 / 96 | 0.15.0 新增 9 个用例，覆盖总开关/账号开关/无凭证/ALC-only/退避/24h 上限/硬停/强制冷却 |
 | `ReloginPolicy` | 77 / 81 ≈ 95.1% | 纯策略函数，8 参签名捆包成 `Facts`+`State`（5 参）后用例同步迁移 |
 | `CrawlIndex` | 317 / 371 | 被 `CrawlPlanner`/`CrawlCursor` 的用例间接触达 |
-| `AccountStore` | 110 / 393 | 只有纯序列化部分（无 Context 的那半边） |
-| `CrawlSaver` | **0 / 168** | 落盘与三层去重，全部依赖 SAF + 真实字节流——**仍是最大单点** |
-| `CrawlService` / `CrawlEngine` | **0 / 179** | 抓取闸门与总装 |
+| `AccountStore` | 128 / 409 ≈ 31% | 纯序列化 + `verifySealedMigration` 迁移校验（4 例） |
+| `CrawlSaver` | 0 / 173（纯函数已覆盖） | L2/L1 判定 `preDownloadDecision`、L3 `isContentDuplicate` 由 `CrawlChainTest` 6 例覆盖；`savePost` / `saveLive` 仍依赖 SAF + 字节流，是剩余最大单点 |
+| `CrawlService` / `CrawlEngine` | CrawlService **51 / 62 ≈ 82%**；CrawlEngine 0 | `CrawlChainTest` 用 mockk 钉住单闸门：并发 `runAll` 返回 Busy、`runPicked` 与 `runAll` 共用同一把锁、结束后释放 |
 | `AlbumCrawler` / `TimelineCrawler` | **0 / 362** | 两条枚举链路；这三个类的 9~11 参函数在 detekt baseline 里，重构前先补测试 |
 | `AccountMaintenanceService` | **0 / 65** | 探活落库（现由 `CheckinServiceTest` 通过 `ProbePort` 旁路） |
 | 10 个 ViewModel | 基本 0 | 只有 `HomeViewModel` 的 1 个用例 |
 
 ## 5. 补测优先级（按 ROI）
 
-1. **`CrawlSaver`**（未覆盖 168 行，是最大的单点）：把三层去重的判定抽成纯函数
-   `shouldSave(picOwner, kind, hasCanonical, hashHit)`，纯函数一套用例即可覆盖
-   「Live 的 mov 与其封面静图共用 picId」这类**已经修过一次的坑**。
-2. **`CrawlService` 的单闸门**：它靠 companion 的 `GATE`/`STOP` 保证「全应用同时只有一个
-   抓取」，多实例会同时写同一个 SAF 目录。这条不变式目前**没有任何自动化保护**，
-   连 `@Singleton` 漏标都不会被发现。
-3. **`AccountStore.migrateToSealed`**：一次性把明文 cookie 改写成密文的迁移，
-   失败会连累整表。抽 `verifyMigration(before, after)` 纯函数即可测。
-4. UI 层（10 个 Screen）**不建议**强上 Compose 测试：投入产出比远低于上面三条，
-   真正的 UI 回归仍然靠 `docs/verification.md` 的真机清单。
+1. ~~**`CrawlSaver`** 去重判定抽纯函数~~ ✅ 0.17.0：`preDownloadDecision` / `isContentDuplicate`
+   + `CrawlChainTest`（含「Live 的 mov 与封面静图共用 picId 不能误判静图已存」回归）。
+   `savePost` / `saveLive` 本身仍无测试，是剩余最大单点。
+2. ~~**`CrawlService` 单闸门**~~ ✅ 0.17.0：`CrawlChainTest` 验证并发 Busy、跨入口共用
+   `GATE`、结束后释放。
+3. ~~**`AccountStore.migrateToSealed` 校验**~~ ✅ 0.17.0：抽出 `verifySealedMigration` 纯函数
+   + 4 例（明文必须变密文、已有密文逐字节不变、uid 集合必须一致）。
+4. **下一个目标**：`AlbumCrawler` / `TimelineCrawler` / `CrawlEngine` 与 `EngageStore`
+   （文案缓存/迁移）；UI 层（10 个 Screen）仍不建议强上 Compose 测试，真正的 UI 回归
+   靠 `docs/verification.md` 的真机清单。
 
 ## 6. 工具链
 
@@ -103,6 +107,9 @@ JAVA_HOME=$JDK17_HOME ./gradlew :app:testDebugUnitTest
 
 # 覆盖率（含 :core/:data/:domain，报告在 app/build/reports/jacoco/html）
 JAVA_HOME=$JDK17_HOME ./gradlew :app:jacocoTestReport
+
+# 覆盖率底线门禁（:domain 行覆盖 ≥ 40% 且关键类聚合 ≥ 90%，低于则失败）
+JAVA_HOME=$JDK17_HOME ./gradlew :app:coverageGate
 
 # detekt 静态检查（配置 core/config/detekt/detekt.yml，:app 的 Compose UI 暂不纳入）
 JAVA_HOME=$JDK17_HOME ./gradlew detekt
@@ -119,15 +126,20 @@ JAVA_HOME=$JDK17_HOME ./gradlew detekt
   baseline 外出现新违规（函数再变长、类再变大、参数再变多）直接拦。
   重构完对应函数后记得从 baseline 里删掉条目，别让名单越攒越长。
 - **detekt 已进 CI 门禁**：`build-apk.yml` 的 `Detekt static check` 步骤，
-  违规明细转成 check 注解。
+  违规明细转成 check 注解。0.17.0 起 `:app` 也纳入（`ignoreAnnotated: ['Composable']`
+  让声明式长 Composable 不误报），存量 8 条（`LargeClass:HomeViewModel` 与 7 条
+  Compose 屏幕的长参数表）圈进 `core/config/detekt/baseline-app.xml`。
 
 - **用 JaCoCo，不用 Kover**：Kover 0.8.x 的 JVM agent 会把 `-javaagent` 里的
   settings 路径按平台编码写进参数，仓库路径含中文（`<中文路径>\...`）时被改写成
   `E:\???\...`，`testDebugUnitTest` 直接起不来。JaCoCo 只传 destfile，不受影响。
 - **mockk 用于两类单测拿不到的东西**：一个 `Context` 实例、以及把 `WeiboXxx` 这类
   `object` 换成假响应（`mockkObject`）。它只出现在 `testImplementation`，不进 APK。
-- 覆盖率**未接入 CI 门禁**：当前只是诊断工具。等第 5 节前三条落地、数字稳定后，
-  再考虑给 `:domain` 加一条「不低于 X%」的硬门槛。
+- 覆盖率**已接入 CI 底线**：`:app:coverageGate` 解析 `jacocoTestReport.xml`，要求 `:domain`
+  行覆盖率 ≥ 40%（当前约 40.4%；目标 60%，随 Crawler / Saver 补测逐步抬高）；另有一道关键类
+  （配置备份 / 签到历史 / 面板地址与签名 / 重登策略 / 编码器）聚合行覆盖 ≥ 90% 的门禁（当前 96.6%）。它只防回退，
+  不代表达标。0.18.0 新增的纯函数（`CheckinHistory` / `PanelSignature` / `ConfigBackup` /
+  `DailyCheckinPlan`）与超话 fixture 契约测试都在 `app/src/test`。
 
 ## 7. 写新测试时的约定
 

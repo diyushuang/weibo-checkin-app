@@ -21,6 +21,12 @@ on:
 permissions:
   contents: write
 
+# 发版不取消防进行中的发布（避免半途中断导致 Release 只传了一半附件），
+# 但同一 tag 的并发运行串行化。
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-24.04
@@ -144,6 +150,27 @@ jobs:
           if grep -q 'project(":data")' domain/build.gradle.kts; then
             echo '::error file=domain/build.gradle.kts::domain 依赖了 data：依赖倒置被破坏'
             exit 1
+          fi
+
+      - name: Lint static check
+        env:
+          WCM_KEYSTORE_PASSWORD: ${{ secrets.WCM_KEYSTORE_PASSWORD }}
+        run: |
+          set +e
+          sh gradlew lintDebug --no-daemon > lint.log 2>&1
+          code=$?
+          set -e
+          if [ $code -ne 0 ]; then
+            if [ -f app/build/reports/lint-results-debug.txt ]; then
+              grep -E "^[^ ].*: (Error|Warning):" app/build/reports/lint-results-debug.txt \
+                | head -40 | while IFS= read -r line; do
+                  printf '::error::LINT %s\n' "$(echo "$line" | sed 's/"/%22/g' | cut -c1-280)"
+                done
+            fi
+            tail -30 lint.log | while IFS= read -r line; do
+              printf '::error::TAIL %s\n' "$(echo "$line" | sed 's/"/%22/g')"
+            done
+            exit $code
           fi
 
       - name: Unit tests & Build signed release APK

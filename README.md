@@ -9,9 +9,23 @@
 
 > 本工程原为面板仓库的 `android-app/` 目录，已独立为单独项目，可脱离面板单独
 > 构建与迭代。面板侧文档见同级目录 `微博签到/`。
+>
+> **使用风险与分发**：本应用通过微博网页端 / 非公开接口完成签到与超话互动（自动发帖 /
+> 评论 / 转发 / 点赞），并可选保存账号密码用于自动重登 —— 这可能违反微博用户协议，
+> 存在限流、禁言、封号风险；相关功能默认关闭、首次开启需勾选风险声明，请自行评估。
+> 本工程只通过 GitHub Releases 分发 APK，未上架应用商店；如需上架，请先完成平台政策
+> 与合规评估（见 `docs/review/production-readiness-review-2026-12-31.md` F-19）。
 
 ## 功能
 
+- **签到闭环（v0.18.0）**：**本地通知**三个渠道（签到结果 / 登录态 / 互动任务，Android 13+ 需通知权限）；
+  **每日定时签到**（设置 → 业务开关，**默认关闭**，只有手动打开后才排期，每天 08:00 左右、
+  单轮 8 分钟预算，时间不够留给「打开 App 即自动签到」接续）；**签到统计**（首页顶栏统计入口：
+  连续天数、近 30 天成功 / 失败、30 格日历）；**配置导出 / 导入**（只含非敏感设置，不含凭据）与
+  **脱敏诊断包**；面板同步带 HMAC-SHA256 防重放签名（`X-Wcm-Timestamp` / `X-Wcm-Signature`，老面板忽略即可）
+- **启动与存储优化（v0.17.0）**：随包发布自己采集的 Baseline Profile（冷启动启动路径 + 切 Tab 交互）；
+  WorkManager 调度与账号表预热移出主线程；文案库解析按 prefs 原文缓存；远端缩略图加 48MB 磁盘 LRU；
+  游客 cookie 也交给 Keystore 封存，登录页禁止截屏，面板地址为 http:// 时给出明文同步风险提示。
 - **打开 App 即自动签到**：逐账号列超话 → 对未签的超话随机间隔 3-8 秒逐个签到
   （已签自动跳过，与面板互相幂等）
 - **账号列表**：每个账号分三行显示「用户名 / UID / 状态」；昵称解析对齐面板端
@@ -286,27 +300,31 @@ Cookie（SUB 等）是微博登录态的唯一凭据，微博没有「续期」�
 
 | 面 | 策略 |
 | --- | --- |
-| 微博接口 / 图片 CDN | **只允许 https**，且 host 必须在 `weibo.cn / weibo.com / weibocdn.com / sinaimg.cn` 白名单内 |
+| 微博接口 / 图片 CDN | **只允许 https**，且 host 必须在 `weibo.cn / weibo.com / weibocdn.com / sinaimg.cn` 白名单内；**重定向不自动跟随**：每一跳都重新过白名单（`WeiboHttp.execute`），跨 host 移除 Cookie，白名单外直接拒绝 |
 | 面板地址 | 公网**必须 https**；只有私有网段（10/8、172.16/12、192.168/16、127/8、169.254/16、`.local`、`.lan`）才允许 http |
-| 明文流量 | `network-security-config` 仍整体放行（面板地址构建期无法枚举），但应用层已把明文收敛到内网；换 https 反代后把 `cleartextTrafficPermitted` 改成 `false` 即可彻底关闭 |
-| WebView | 只允许「https + 微博域 + 新浪护照域（`*.sina.com.cn` / `*.sina.cn`，登录链路的跨域分发必经 `passport.sina.cn`）」导航，其余一律拦截；`http` 的 302 升级为 https 后重载，不整跳丢弃；关闭 `file://`/`content://` 访问与混合内容。**会话入库后立即清空 WebView 的 Cookie 库**（v0.11.0） |
-| 本地凭据 | cookie 与账号密码、ALC 一样用 Android Keystore AES-256-GCM 封存（v0.11.0），别名分开（`wcm_secret_key_v1` / `wcm_credential_key_v1`）；升级首次启动一次性把存量明文改写成密文，回读校验不过则回滚 |
+| 明文流量 | `network-security-config` 仍整体放行（面板地址构建期无法枚举），但应用层已把明文收敛到内网；换 https 反代后把 `cleartextTrafficPermitted` 改成 `false` 即可彻底关闭。**注意 API 23 不读取该配置**：Android 6.0 上系统层不拦截明文，安全边界完全由应用层 `PanelUrl` / `WeiboHttp.weiboUrl` 收口，不要在别处新增直连 http 请求 |
+| WebView | 只允许「https + 微博域 + 新浪护照域（`*.sina.com.cn` / `*.sina.cn`，登录链路的跨域分发必经 `passport.sina.cn`）」导航，其余一律拦截；`http` 的 302 升级为 https 后重载，不整跳丢弃；**子资源（图片 / 脚本 / XHR）同样只放行 https + 登录域**（`shouldInterceptRequest` 其余返回 403 空响应）；关闭 `file://`/`content://` 访问与混合内容。**会话入库后立即清空 WebView 的 Cookie 库**（v0.11.0）；登录页开启 `FLAG_SECURE`，禁止截屏与最近任务缩略图带走验证码 |
+| 面板明文提示 | 设置页面板地址为 `http://` 时显示风险提示（同步会把含 SUB 的 Cookie 明文 POST 到局域网），建议配置 https 反代 |
+| 本地凭据 | cookie 与账号密码、ALC 一样用 Android Keystore AES-256-GCM 封存（v0.11.0），别名分开（`wcm_secret_key_v1` / `wcm_credential_key_v1`）；升级首次启动一次性把存量明文改写成密文，回读校验不过则回滚；降级写明文会持久化标记并在首页提示，密钥恢复后启动时自动重封账号表 / ALC / 游客 cookie。面板同步令牌（`panel_token`）同样封存，历史明文读时兼容、写时改密文。游客 cookie（`wcm_guest`）同样走 `SecretBox` 封存，旧明文读时兼容、下次写盘自动改写 |
 | 备份 | `allowBackup=false` + `dataExtractionRules` 全量排除，Cookie 不会被云备份带走 |
 | 局域网 | Android 17+ 保存局域网面板时申请 `ACCESS_LOCAL_NETWORK`，低版本无此概念直接跳过 |
 
-**权限**：`INTERNET` + `ACCESS_LOCAL_NETWORK`（自建局域网面板用，Android 17 起才需要）。
+**权限**：`INTERNET` + `ACCESS_LOCAL_NETWORK`（自建局域网面板用，Android 17 起才需要）+
+`POST_NOTIFICATIONS`（Android 13+ 的运行时权限，签到结果 / 登录态 / 互动任务三类本地通知；
+未授予时通知静默跳过，不影响签到主流程）。
 WorkManager 会通过 manifest 合并额外注入 `WAKE_LOCK` / `ACCESS_NETWORK_STATE` /
 `RECEIVE_BOOT_COMPLETED` / `FOREGROUND_SERVICE` 四项，用于跨重启的后台保活调度。
-App 不申请存储、定位、通讯录、通知等任何其它权限。
+App 不申请存储、定位、通讯录等任何其它权限。
 
 ## 环境要求
 
 | 项 | 版本 |
 | --- | --- |
 | JDK | 17 |
-| AGP / Kotlin | 8.13.2 / 1.9.24 |
+| AGP / Kotlin | 8.13.2 / 2.2.21（K2 + Compose 编译器插件，strong skipping 默认开启） |
 | Gradle | 8.13（见 `gradle/wrapper/gradle-wrapper.properties`） |
-| Hilt / KSP | 2.51.1 / 1.9.24-1.0.20 |
+| Hilt / KSP | 2.57.2 / 2.2.21-2.0.5 |
+| Compose / lifecycle / navigation | BOM 2025.12.01（Compose 1.10 / Material3 1.4）/ 2.10.0 / 2.9.8 |
 | compileSdk / targetSdk | 36（Android 16，满足 Play 2026-08-31 起的强制要求） |
 | minSdk | 23（Android 6.0） |
 | 其它 | 开启 core library desugaring（`java.time` 在 API < 26 上靠它提供） |
@@ -326,8 +344,15 @@ App 不申请存储、定位、通讯录、通知等任何其它权限。
 # 静态检查（NewApi 已设为硬错误，低版本兼容一旦被破坏会直接构建失败）
 ./gradlew lintDebug
 
+# 静态检查（detekt：:core/:data/:domain + :app 非 Composable 代码）
+./gradlew detekt
+
 # 两者一起（与日常 push 的 CI 一致）
 ./gradlew testDebugUnitTest assembleDebug
+
+# 重新采集启动 Baseline Profile（需要已连接的 API 28+ 设备或模拟器）
+# 产物提交在 app/src/release/generated/baselineProfiles/（baseline-prof.txt + startup-prof.txt）
+./gradlew :app:generateReleaseBaselineProfile
 
 # 与发版 CI 同口径的签名 release APK
 # → app/build/outputs/apk/release/app-release.apk
@@ -405,7 +430,8 @@ Android 只允许签名一致的 APK 覆盖安装，否则报「软件包与现�
 
 ## 工程结构
 
-四个 Gradle 模块，Kotlin 包名全部是 `com.wcm.checkin`（各模块的 Android `namespace`
+五个 Gradle 模块（`baselineprofile` 只是 Macrobenchmark 采集模块，不打进 APK），
+Kotlin 包名全部是 `com.wcm.checkin`（各模块的 Android `namespace`
 是 `com.wcm.checkin.<模块名>`，只影响生成的 `R` 类，不影响包结构）。
 **模块边界由 Gradle 依赖强制，不由 package 强制**，CI 有一道依赖门禁。
 
@@ -416,15 +442,17 @@ Android 只允许签名一致的 APK 覆盖安装，否则报「软件包与现�
 
 | 模块 | 放什么 |
 | --- | --- |
-| `:core` | 模型、端口接口（`Ports.kt` 5 个）、纯算法、微博客户端（`Weibo*Api` / `WeiboHttp` / `WebAjax` / `GuestSession`）、文件与媒体原语（`CrawlIndex` / `SafTreeStore` / `GifEncoder` / `LivePhotoConverter`）、`AppScope` |
-| `:data` | 需要 `Context` 的本地状态：`AccountStore`、`CrawlSettings`、`PanelSettings`、`TopicStore`、`CredentialVault`、`SecretBox`、`CrawlMarks`、`SafAccess`，以及 5 个端口适配器 `PortAdapters.kt` |
+| `:core` | 模型、端口接口（`Ports.kt` 5 个）、纯算法、微博客户端（`Weibo*Api` / `WeiboHttp` / `WebAjax` / `GuestSession`）、文件与媒体原语（`CrawlIndex` / `SafTreeStore` / `GifEncoder` / `LivePhotoConverter`）、字段级加密 `SecretBox`（游客 cookie 也要用，故从 :data 下沉）、`AppScope` |
+| `:data` | 需要 `Context` 的本地状态：`AccountStore`、`CrawlSettings`、`PanelSettings`、`TopicStore`、`CredentialVault`、`CrawlMarks`、`SafAccess`，以及 5 个端口适配器 `PortAdapters.kt` |
 | `:domain` | 服务编排：`CheckinService`、`AccountMaintenanceService`、`AutoRelogin`、`CrawlService`（单闸门）、`CrawlEngine`、`AlbumCrawler`、`TimelineCrawler`、`CrawlSaver`、`CrawlPlanner`、`CrawlProgress`、`PostAssets` |
 | `:app` | Compose UI、Navigation 壳、`CheckInWorker`、`LoginWebViewActivity`、Hilt 组合根 `DomainModule` |
+| `:baselineprofile` | `com.android.test` 采集模块：启动 / 切 Tab 的 Macrobenchmark 用例，只产出 Baseline Profile |
 
 ```
 微博签到app/
-├── settings.gradle.kts      # include(":app", ":core", ":data", ":domain")
-├── build.gradle.kts         # AGP 8.13.2 + Kotlin 1.9.24 + Hilt + KSP
+├── settings.gradle.kts      # include(":app", ":core", ":data", ":domain", ":baselineprofile")
+├── build.gradle.kts         # AGP 8.13.2 + Kotlin 2.2.21 + Hilt + KSP（插件别名）
+├── gradle/libs.versions.toml # 依赖版本目录（所有模块共用）
 ├── CHANGELOG.md             # 版本变更（发版时与 versionName 同步）
 ├── docs/                    # architecture / verification / design / research / review
 ├── tools/
@@ -435,6 +463,8 @@ Android 只允许签名一致的 APK 覆盖安装，否则报「软件包与现�
 ├── core/
 ├── data/
 ├── domain/
+├── baselineprofile/         # Macrobenchmark 采集模块（不进 APK）
+│   └── src/main/java/com/wcm/checkin/baselineprofile/BaselineProfileGenerator.kt
 └── app/
     ├── build.gradle.kts     # namespace / applicationId / 签名 / 依赖
     ├── keystore/            # 固定签名 keystore（gitignore，需自行备份）
@@ -442,8 +472,9 @@ Android 只允许签名一致的 APK 覆盖安装，否则报「软件包与现�
         ├── AndroidManifest.xml
         ├── assets/
         │   └── preset_texts.json                  # 内置预设文案包 396 条（脚本生成，勿手改）
+        ├── release/generated/baselineProfiles/    # 采集产物（baseline-prof.txt / startup-prof.txt）
         ├── java/com/wcm/checkin/
-        │   ├── WcmApp.kt / MainActivity.kt        # Hilt 入口 + NavHost 壳（4 Tab + 5 条子 route）
+        │   ├── WcmApp.kt / MainActivity.kt        # Hilt 入口 + NavHost 壳（5 Tab + 子 route）
         │   ├── DomainModule.kt                    # 13 条 @Provides：端口适配器 + 8 个服务
         │   ├── HomeTab / HomeViewModel / Home*     # 首页（签到 / 同步 / 重登 / 超话清单 / 日志）
         │   ├── TopicTab / TopicScreen / TopicViewModel / TopicUi
