@@ -180,4 +180,6 @@ jobs:
           profile: pixel_5
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: ./gradlew --no-daemon connectedDebugAndroidTest
+          # 显式用 sh 调起：即使仓库在 Windows 上打包丢了 +x 位（或 checkout 保留 100644），
+          # ./gradlew 会直接 exit 126，这里不再依赖可执行位。
+          script: sh gradlew --no-daemon connectedDebugAndroidTest
