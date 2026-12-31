@@ -11,7 +11,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * 远程图片加载（v0.9.11 引入，v0.9.14 修复）。
+ * 远程图片加载。
  *
  * 与 [ThumbLoader]（本地 SAF 文件）的分工：这里的输入是微博 CDN 的 URL。
  * 内存 LruCache（上限对齐 ThumbLoader 的 maxMemory/8）+ **磁盘 LRU**（cacheDir 下
@@ -19,21 +19,13 @@ import java.util.concurrent.TimeUnit
  * 浏览页时不用把所有小图重新从 CDN 拉一遍。写盘只缓存 HTTP 成功的字节，403/HTML
  * 等失败响应不会落盘；内存命中时仍要更新磁盘文件的 mtime，保证淘汰顺序按最近使用。
  *
- * ## 为什么 v0.9.13 之前是一屏空白
+ * ## 出站约束（缺一不可）
  *
- * sinaimg 有热链保护：**浏览器型 UA + 没有 Referer 一律 403**（实测响应体约 150 字节
- * `text/html`）。本类以前只发了 `User-Agent`（[WeiboHttp.UA]，iPhone Safari 口径），
- * 于是九宫格缩略图与长按大图 **100% 拿不到字节**：解码器拿到的是 HTML，采样解码
- * 直接返回 null，界面停在 `@color/image_placeholder` 的占位色上，长按弹「加载失败」。
- * 现在补 `Referer: https://m.weibo.cn/`（实测 200 image/jpeg；换成非浏览器 UA 也行，
- * 但 UA 保持浏览器口径更不容易被风控）。抓取内核 [Crawler] 那边一直用
- * `User-Agent: okhttp`，所以同样的图它能下、预览这边下不了 —— 差异就在 Referer 上。
- *
- * ## 分档字节上限
- *
- * 缩略图与「大图」共用一份 256KB 上限也是 v0.9.13 的 bug：CDN `large` 实测单张
- * **2MB+**（2000×3000 级别的图），修好 403 之后仍会被自己的体积闸门拦成「加载失败」。
- * 现在按请求尺寸分档：缩略图 1.5MB、大图 12MB，且用 [RemoteBytes.readBounded] 边读边卡。
+ * - sinaimg 有热链保护：**浏览器型 UA + 没有 Referer 一律 403**（响应体是约 150 字节的
+ *   `text/html`，解码必失败）。因此每个请求必须带 `Referer: https://m.weibo.cn/`，
+ *   UA 保持 [WeiboHttp.UA] 浏览器口径（换非浏览器 UA 也可，但浏览器口径更不容易被风控）。
+ * - 字节上限按请求尺寸分档：缩略图 1.5MB、大图 12MB —— CDN `large` 单张实测 **2MB+**，
+ *   统一用一个偏小的上限会把大图拦成「加载失败」。用 [RemoteBytes.readBounded] 边读边卡。
  *
  * ## 并发与顺序
  *

@@ -3,12 +3,11 @@
 「微博超话签到管理面板」的手机端（Kotlin / Android，包名 `com.wcm.checkin`）。
 把登录态的「根」放到手机上：App 内用微博官方页面登录一次（默认账密不经本应用），
 之后在真机 + 家宽/移动网络上直接签到，并把最新 Cookie 同步回面板。
-登录态与账号密码、ALC 票据一律用 Android Keystore 加密落盘（v0.11.0 起 cookie 也加密）。
+登录态与账号密码、ALC 票据一律用 Android Keystore 加密落盘。
 可选开启「自动重登」：Cookie 失效或临期时，用本机加密保存的账号密码走微博 SSO 重新登录，
 或改用 `ALC` 票据重签（不碰密码）。
 
-> 本工程原为面板仓库的 `android-app/` 目录，已独立为单独项目，可脱离面板单独
-> 构建与迭代。面板侧文档见同级目录 `微博签到/`。
+> 可脱离面板单独构建与迭代；面板侧代码与文档在同级目录 `微博签到/`。
 >
 > **使用风险与分发**：本应用通过微博网页端 / 非公开接口完成签到与超话互动（自动发帖 /
 > 评论 / 转发 / 点赞），并可选保存账号密码用于自动重登 —— 这可能违反微博用户协议，
@@ -29,10 +28,10 @@
 - **打开 App 即自动签到**：逐账号列超话 → 对未签的超话随机间隔 3-8 秒逐个签到
   （已签自动跳过，与面板互相幂等）
 - **账号列表**：每个账号分三行显示「用户名 / UID / 状态」；昵称解析对齐面板端
-  （递归找 screen_name，Web 端资料接口优先），登录、进首页、后台保活三处都会自动补拉，
-  不会再长期停在「（未获取到昵称）」（v0.9.10）。状态第一行答「**今天**签了吗」：
+  （递归找 screen_name，Web 端资料接口优先），登录、进首页、后台保活三处都会自动补拉。
+  状态第一行答「**今天**签了吗」：
   今日超话快照优先（`今日已全部签到 · 7/7` / `今日已签 4/7，还有 3 个未签`），
-  快照不可用时才退回本机上一次小结并标明「上次」（v0.9.16）
+  快照不可用时才退回本机上一次小结并标明「上次」
 - **超话面板（v0.9.0）**：底部「超话」页把接口能读到的超话信息集中展示 ——
   账号切换、关注总数 / 今日已签 / 待签三列概览、逐条的**等级徽章（四档配色）**、
   名称、签到状态，可按待签/已签/Lv7+ 筛选、按待签优先/等级/名称排序；
@@ -50,7 +49,7 @@
 - **抓取进度可视化（v0.9.0）**：运行卡显示阶段（补失败 / 补新 / 补历史 / 全量扫描）、
   已处理/计划、当前目标、已下载/跳过/待重试计数与进度条；「停止」对首页自动抓图同样生效；
   有待重试的帖子会出现「待重试 N 帖」入口，可查看清单并一键只跑重试阶段
-- **单博主全量 / 增量抓取（v0.9.12）**：抓取目标行右侧 ⋮ 菜单里新增
+- **单博主全量 / 增量抓取（v0.9.12）**：抓取目标行右侧 ⋮ 菜单里有
   「增量抓取（仅此博主）」「全量抓取（仅此博主）」，运行卡下方另有「全量抓取（全部目标）」，
   确认后即只跑选中的范围。**增量**沿用原来的两段式（补新 → 补历史），只沿着水线补缺口；
   **全量**则从最新一页开始**连续往下翻**，不承认已有覆盖区间、只信索引里的终态，
@@ -65,19 +64,19 @@
   五种排序，可按日期或博主分组（跨行分组头显示每组的张数）；
   长按进入多选，批量分享与批量删除（删除同步回退抓取索引，下一轮可重新抓回）
 - **单条抓取**：粘贴微博链接直接抓该条，或输入 UID 列出最近微博点选抓取
-- **浏览博主抓图（v0.9.11，v0.9.14 修复预览图，v0.9.17 改小图，v0.10.1 修「列表请求失败」）**：像刷微博一样预览指定博主的内容
+- **浏览博主抓图（v0.9.11）**：像刷微博一样预览指定博主的内容
   （正文摘要 + 一排 56dp 小图，「只看原创 / 只看有图」筛选，触底翻页），然后按需抓取 ——
-  **列表里是小图，点开才是大图**：小图按原比例缩进格子（不再裁成一条色带），点任意一张
+  **列表里是小图，点开才是大图**：小图按原比例缩进格子，点任意一张
   进全屏预览，左右翻阅整帖、双指缩放看细节（大图走 CDN 的 `large` 段）。
   列表首屏只拉 1 页，卡片进可见区才按顺序一格一格拉、滑出即取消，
   不会进页面就把几十上百个请求一起压出去；下载带 `Referer` 才不会被图床热链保护挡成 403。
-  **抓过的图会有标记（v0.9.18）**：小图右下角一个小勾、卡片元信息写「已抓 N 张」、
+  **抓过的图会有标记**：小图右下角一个小勾、卡片元信息写「已抓 N 张」、
   大图预览的计数后面跟「· 已抓取」，判定依据是抓取索引里的落盘记录（不是文件名猜的）。
   点卡片进**选图页**（详情 `pic_ids` 权威清单，格子按原比例显示、勾选任意几张、全选、长按全屏大图，
   大图页「只下这张」即单图抓取；LIVE/GIF 徽标明示类型），或长按卡片**跨帖批量
   勾选整帖**一键下载；勾选抓取与增量抓取共用同一闸门、索引与命名，先抓单张
   再增量补全不会产生重复文件
-- **相册抓图模式（v0.9.8，v0.9.17 记住走到哪）**：图片页可切换「相册模式 / 时间线模式」。
+- **相册抓图模式（v0.9.8）**：图片页可切换「相册模式 / 时间线模式」。
   相册模式走 Web 端相册墙，**默认用游客身份**（不需要登录账号、不占账号频次），
   只枚举有图微博；逐帖取详情时优先游客、失败或有缺图再回落账号。
   游客 cookie 走护照端的**两步握手**（`genvisitor2` → `visitor?a=crossdomain`），
@@ -89,11 +88,7 @@
 - **18 图补全（v0.9.8）**：超 9 图帖的列表卡片会把 `pic_num`/`pics` 截断
   （实测有 9/18 与 0/18 两种形态）。抓取以详情里的 `pic_ids` 为准，
   并在张数少于自述值时补拉账号详情；仍不足则告警但不中断本轮
-- **超话互动任务（v0.12.0，默认关闭；v0.12.1 修「执行中没反馈、发帖总被预算砍掉」，
-  v0.12.2 真机实测修「评论点赞因帖子流 403 全灭」等五处，
-  v0.12.3 修「后台自动执行永远不跑」；v0.13.0 起节奏可调 + 单项动作 + 过程可视化，
-  v0.14.0 起三套文案库 + 四个动作各自子页面；v0.16.0 起内置预设文案包 +
-  分类筛选 + 文案编辑 / 停用恢复）**：
+- **超话互动任务（v0.12.0，默认关闭）**：
   底栏「任务」页可为**指定的一个超话**设定评论 / 转发 / 点赞 / 发帖的每日次数，
   用于完成超话经验任务。**默认不会自己跑**，需要在任务页点「立即执行一次」；
   想让它自动执行，得另外打开「打开 App 时自动执行」开关。
@@ -112,47 +107,32 @@
   点「确认发送」才真正发出。发帖超时/断网这类「不知道发没发出去」的情况会**锁死当日发帖**，
   必须人工确认后才解锁；单轮时间预算默认 12 分钟（可配 1–20 分钟，后台执行压到 9 分钟），
   超时的剩余动作留到下一轮。
-  **v0.14.0 任务页重构**：① 文案拆成发帖 / 评论 / 转发三套库，各自可选「顺序 / 随机」，
-  评论与转发库限 140 字，转发支持「不带文案」直接空转发；② 默认间隔大幅缩短
-  （发帖 5–15 秒、评论 1–10 秒），节奏分「慢速 / 稳健 / 均衡 / 快速 / 极速」五档，
-  低于社区经验安全线时提示限流风险但不阻断；③ 评论 / 转发 / 点赞 / 发帖各有一个子页面：
+  执行节奏分「慢速 / 稳健 / 均衡 / 快速 / 极速」五档（默认间隔：发帖 5–15 秒、评论 1–10 秒），
+  低于社区经验安全线时提示限流风险但不阻断；评论 / 转发 / 点赞 / 发帖各有一个子页面：
   任务配置（三态 + 次数 + 专属选项）、运行状态（今日额度、最近结果、单独执行、实时进度）、
-  该动作的间隔微调，以及**只属于它的日志**（含登录/免打扰这类全局流水）；
-  ④ 任务页按「文案库 / 预览 / 任务配置 / 间隔 / 子任务入口 / 日志」重新分区，
-  发帖设置里的「视频链接」已移除，老文案里的 `{video}` 占位符渲染为空。
+  该动作的间隔微调，以及**只属于它的日志**（含登录/免打扰这类全局流水）。
   链路日志仍可用 `adb logcat -s WcmEngage`。
   已知边界：点赞不产生超话经验、超话评论每日仅前 4 条计分、转发仅前 2 条，
   界面会提示但不阻止；不设固定钟点，自动执行需单独打开开关
 - **后台每 6 小时保活轮换**：WorkManager 静默探活收下换发的新 Cookie，
   跨重启持久化，无需开机自启权限；Cookie 被判失效或临期时，若该账号保存了账密且
-  自动重登开启，会先尝试自动重登再探活，失败原因写进账号状态行（v0.9.15）。
-  **v0.12.4 修「保活从未执行」**：此前该任务带了 `NetworkType.CONNECTED` 约束，
-  国内网络下 `NetworkState.isValidated` 恒为 false，任务被永久取消（实测
-  `period_count=0`），导致探活换发与临期重登全部失效。
+  自动重登开启，会先尝试自动重登再探活，失败原因写进账号状态行。
   长期登录的前提、实测结论与操作步骤见 `docs/design/long-term-login.md`
-- **网页登录取 Cookie（v0.16.1 修复）**：短信验证码 / 账号密码都在微博官方页面完成，
-  App 只读取登录后的 Cookie。v0.16.1 起：微博跨域回跳较慢时不再在登录途中重载登录页
-  （只在页面回到 m 站并空闲后补同步一次）；Cookie 按域名分别组合后再交给微博接口判定，
-  不再跨域名拼凑；探活遇到网络超时或风控拦截时不再逐个重试所有组合；
-  `ALC` 票据单独采集，账号密码登录时也能自动收进票据库。
-- **免密码自动恢复（v0.11.0，v0.12.5 起自动收 ALC）**：登录或探活拿到的 cookie 里若自带
+- **网页登录取 Cookie**：短信验证码 / 账号密码都在微博官方页面完成，
+  App 只读取登录后的 Cookie；`ALC` 票据单独采集，账号密码登录时也能自动收进票据库。
+- **免密码自动恢复（v0.11.0）**：登录或探活拿到的 cookie 里若自带
   `ALC`，会自动加密收进票据库，不必再去浏览器开发者工具手动复制；也可以手动粘贴。
-  有效期按 **服务端声明优先**（`ALF`/`Set-Cookie`），没有服务端声明时才退回 7 天经验值 ——
-  否则会在第 7 天就误判临期、白触发重登
-- **账号密码自动重登（v0.9.15，默认开启；v0.11.0 增 ALC 免密码重签；v0.13.1 修账密链路）**：Cookie 失效或临期时用本机 Keystore
+  有效期按 **服务端声明优先**（`ALF`/`Set-Cookie`），没有服务端声明时才退回 7 天经验值。
+- **账号密码自动重登（v0.9.15，默认开启）**：Cookie 失效或临期时用本机 Keystore
   加密保存的账号密码走微博 SSO 重新登录，或改用 `ALC` 票据重签；成功后整份替换 Cookie 并记录真实登录时间；
   密码错误 / 验证码 / 二次验证 / 风控会暂停并提示人工处理，24 小时最多 3 次、失败指数退避。
-  **v0.13.1 修「保存了账号密码，重登却报未知错误」**：新浪把 `prelogin` 公钥从 16 进制
-  modulus 换成了 PEM，旧解析必抛异常、请求根本没发出去；顺带把「需要短信/私信二次验证」
-  从「未知错误」改成明确提示并指引改走网页登录 / ALC，重新保存凭证或网页登录成功都会清掉历史暂停
-- **Cookie 同步与有效期面板（v0.9.10，v0.9.15 修正口径）**：「Cookie 同步」按钮与「立即签到」并列，
+- **Cookie 同步与有效期面板（v0.9.10）**：「Cookie 同步」按钮与「立即签到」并列，
   旁边的有效期卡逐账号展示登录态还剩几天，**寿命只从真实登录时刻（`SSOLoginState` / 本次登录）
   或微博真正换发关键凭据（SUB / SUBP / SCF / SSOLoginState / ALF）起算**；同步与探活只更新
-  展示用的「登录于 / 同步于」，不再按同步时间续命。服务端在 Set-Cookie 声明的到期时间
-  与本地经验推算（真实登录 + 7 天）**分开展示、取更早者判定**；旧数据没有真实
-  登录时间时会明确标注「按同步时间估算」。**v0.16.1 修「到期时间显示不对」**：服务端到期
-  优先取微博明确下发的主登录凭据（`SUB`）到期，其次取 `ALF`（实测登录后 30 天），不再被
-  没写到期时间的会话 Cookie 显示成 9999 年、也不被短命字段拉成几小时；剩余天数四舍五入，
+  展示用的「登录于 / 同步于」，不再按同步时间续命。服务端到期时间优先取微博明确下发的
+  主登录凭据（`SUB`）到期，其次取 `ALF`（登录后 30 天），与本地经验推算
+  （真实登录 + 7 天）**分开展示、取更早者判定**；旧数据没有真实
+  登录时间时会明确标注「按同步时间估算」。剩余天数四舍五入，
   界面上的时间统一按北京时间显示。剩余 ≤2 天、已过期、探活已判失效的
   账号**整行标红**并置顶，面板未配置时一键直达设置页。同步只刷新面板端副本，
   配置面板地址 + 同步令牌后由它和后台保活把 Cookie 推送到面板 `POST /api/mobile/sync`，
@@ -161,22 +141,19 @@
 
 ## 界面
 
-Material 3，底部导航：首页 / 超话 / 图片 / 设置 / 任务。颜色全部走 v2.0 设计令牌
-（冷灰底 + 白卡 + 玫红），**不再跟随系统取色** —— 改用 Compose 后主题由 `WcmTheme`
+Material 3，底部导航：首页 / 超话 / 图片 / 设置 / 任务。颜色全部走设计令牌
+（冷灰底 + 白卡 + 玫红），**不跟随系统取色** —— Compose 主题由 `WcmTheme`
 按 `values/colors.xml` 固定映射，`DynamicColors` 只对残留的 XML 页面（登录 WebView）生效。
 
 | 首页 | 超话 |
 | --- | --- |
 | ![首页（空状态）](docs/images/home.png) | ![超话（空状态）](docs/images/topics.png) |
 
-界面自 v2.0 起对齐面板端 UI 系统：冷灰底 + 纯白微描边卡 + 玫红只占小面积，
+界面与面板端 UI 系统对齐：冷灰底 + 纯白微描边卡 + 玫红只占小面积，
 颜色 / 字体 / 间距 / 圆角全部令牌化；四档宽度（手机 / 横屏 / 平板 / 桌面）各自覆写尺寸，
 边到边 + 状态栏 / 导航栏 / 挖孔 / 键盘 / 深色模式统一在 `MainActivity` 的 Compose 壳处理。
-
-**v0.15.0 起是 v3.0**：配色沿用 v2.0，刻度做了减法 —— 页面标题 28→**22sp**、
-卡片圆角 4 档→**16dp 一档**、间距单级 10dp→**20/12/8 三级**，六个页面统一顶栏
-（任务页原来没有标题），空态统一成「结论 + 说明 + 动作」。
-同时补齐**桌面模式的键盘可用性**：2dp 聚焦环 + 显式 Tab 遍历顺序（底部 5 个 Tab 收成一站）。
+六个页面统一顶栏，空态统一成「结论 + 说明 + 动作」，
+并补齐桌面模式的键盘可用性（2dp 聚焦环 + 显式 Tab 遍历顺序）。
 规范见 [`docs/design/ui-system-v3.0.md`](docs/design/ui-system-v3.0.md)，
 可视化对照见 [`docs/design/preview-v3.0.html`](docs/design/preview-v3.0.html)。
 
@@ -184,7 +161,7 @@ Material 3，底部导航：首页 / 超话 / 图片 / 设置 / 任务。颜色�
 
 Cookie（SUB 等）是微博登录态的唯一凭据，微博没有「续期」接口 —— 想让登录态在不再扫码的
 前提下继续可用，只有两条路：失效 / 临期时**用账号密码重新走一遍 SSO 登录**，或者
-**用 `ALC` 票据重签一次**（v0.11.0）。两者都会换回一套全新凭据，都不是"延长"。
+**用 `ALC` 票据重签一次**。两者都会换回一套全新凭据，都不是"延长"。
 本 App 因此提供**可选**的自动重登：
 
 - **开关位置**：设置页「账号密码自动重登」总开关（默认开）；首页账号行 ⋮ →
@@ -194,7 +171,7 @@ Cookie（SUB 等）是微博登录态的唯一凭据，微博没有「续期」�
   （`wcm_credentials`，每账号一条），密钥不出 Keystore；解密失败直接判
   「凭证无法读取」并暂停，绝不降级明文。日志与错误信息只出现固定文案 + `retcode`，
   不含账号密码与登录表单。
-- **不想交密码？用 ALC（v0.11.0）**：登录中心下发的中长期票据 `ALC` 同样能换回一套新会话
+- **不想交密码？用 ALC**：登录中心下发的中长期票据 `ALC` 同样能换回一套新会话
   （`sso/login.php?useticket=1`），全程不碰微博密码。在重登弹窗里**只填 ALC** 即可保存；
   有密码时优先走账密（能力更全），没密码但有 ALC 时自动改走重签。
   ⚠️ 这仍然不是"续期"：每次换出来的是一套**全新凭据**，`ALC` 自己也会过期。
@@ -218,15 +195,15 @@ Cookie（SUB 等）是微博登录态的唯一凭据，微博没有「续期」�
 
 | 模式 | 枚举方式 | 身份 | 适用 |
 | --- | --- | --- | --- |
-| 时间线（`TimelineCrawler`，v0.5） | `107603<uid>` 分页列表，逐条拉详情 | **必须账号** | 兜底；能拿到帖级 `live_photo` |
-| 相册（`AlbumCrawler`，v0.9.8，默认） | `weibo.com/ajax/profile/getImageWall` 相册墙 | **游客优先** | 只枚举有图微博；不占账号频次 |
+| 时间线（`TimelineCrawler`） | `107603<uid>` 分页列表，逐条拉详情 | **必须账号** | 兜底；能拿到帖级 `live_photo` |
+| 相册（`AlbumCrawler`，默认） | `weibo.com/ajax/profile/getImageWall` 相册墙 | **游客优先** | 只枚举有图微博；不占账号频次 |
 
-### 相册模式（v0.9.8 默认）
+### 相册模式（默认）
 
 - **枚举**：相册墙一页约 20 张图（5–8 帖），天然跳过纯文字帖；游标是服务端下发的
   `since_id`，按 `treeTag + uid` 隔离存档。每轮「补新」从第 1 页起扫最多 2 页、
   「补历史」从存档游标扫最多 8 页，单目标 40 帖 / 单轮 20 分钟为上限。
-- **记住走到哪（v0.9.17）**：每轮把补新走到的最深一条记成 `mid|yyyy-MM`（同样是
+- **记住走到哪**：每轮把补新走到的最深一条记成 `mid|yyyy-MM`（同样是
   `treeTag + uid` 双键），下一轮翻墙一碰到它就停 —— 它前面的帖都已抓过，
   不再逐条重查索引。**只有整页都走完才推进记忆**：本页中途被预算/停止打断时
   宁可留旧值，否则同页剩下的 mid 会被永久跳过（游标停在页首、记忆却推到页中）。
@@ -245,9 +222,9 @@ Cookie（SUB 等）是微博登录态的唯一凭据，微博没有「续期」�
 | RETRY | 只补上次失败的槽位，不翻页 | 队列清空 / 预算耗尽 |
 | A · 补新 | 第 1 页起补「水线之上」的新帖 | 本页全部已处理 **且** 已回到水线 |
 | B · 补历史 | 从断点锚点继续往更早补 | 空页 / 触及起始日期 / 预算耗尽 / 回到已覆盖区间 |
-| SCAN · 全量（v0.9.12） | 第 `scanPage` 页起**连续**往下翻 | 空页 / 触及起始日期 / 预算耗尽 / 200 页硬墙 |
+| SCAN · 全量 | 第 `scanPage` 页起**连续**往下翻 | 空页 / 触及起始日期 / 预算耗尽 / 200 页硬墙 |
 
-### 全量扫描（v0.9.12）
+### 全量扫描
 
 单博主全量 / 全部目标全量走 `CrawlPlanner.planScan`：**不承认已有覆盖区间**，
 只信索引里「这帖是否终态」。所以它能发现任何历史空洞 —— 旧版本按连续计数误判、
@@ -289,23 +266,22 @@ Cookie（SUB 等）是微博登录态的唯一凭据，微博没有「续期」�
 ### Live Photo 只存一份
 
 一张 Live 配图只落**一个**文件：`prefix_01_live.gif`（转换成功）或 `prefix_01_live.mov`
-（关闭转换 / 转换失败）。旧的 v0.4 会先存 `prefix_01.jpg` 再存 `_live.gif`，同一张图在相册里
-出现两遍 —— 现在的规则是：**GIF 成功就不再存封面静图**；只有落到 mov 时（图库不显示视频）
-才补一张 jpg 当封面，避免这张图等于没抓到。
+（关闭转换 / 转换失败）。规则：**GIF 成功就不再存封面静图**；只有落到 mov 时
+（图库不显示视频）才补一张 jpg 当封面，避免这张图等于没抓到。
 
 > 旧版本已经产生的成对文件不会自动删除（删用户文件风险太高），需要时手动删掉那些
 > 与 `_live.gif` 同名同序号的 `.jpg` 即可。
 
-## 安全策略（v0.6.0，v0.11.0 补 cookie 加密）
+## 安全策略
 
 | 面 | 策略 |
 | --- | --- |
 | 微博接口 / 图片 CDN | **只允许 https**，且 host 必须在 `weibo.cn / weibo.com / weibocdn.com / sinaimg.cn` 白名单内；**重定向不自动跟随**：每一跳都重新过白名单（`WeiboHttp.execute`），跨 host 移除 Cookie，白名单外直接拒绝 |
 | 面板地址 | 公网**必须 https**；只有私有网段（10/8、172.16/12、192.168/16、127/8、169.254/16、`.local`、`.lan`）才允许 http |
 | 明文流量 | `network-security-config` 仍整体放行（面板地址构建期无法枚举），但应用层已把明文收敛到内网；换 https 反代后把 `cleartextTrafficPermitted` 改成 `false` 即可彻底关闭。**注意 API 23 不读取该配置**：Android 6.0 上系统层不拦截明文，安全边界完全由应用层 `PanelUrl` / `WeiboHttp.weiboUrl` 收口，不要在别处新增直连 http 请求 |
-| WebView | 只允许「https + 微博域 + 新浪护照域（`*.sina.com.cn` / `*.sina.cn`，登录链路的跨域分发必经 `passport.sina.cn`）」导航，其余一律拦截；`http` 的 302 升级为 https 后重载，不整跳丢弃；**子资源（图片 / 脚本 / XHR）同样只放行 https + 登录域**（`shouldInterceptRequest` 其余返回 403 空响应）；关闭 `file://`/`content://` 访问与混合内容。**会话入库后立即清空 WebView 的 Cookie 库**（v0.11.0）；登录页开启 `FLAG_SECURE`，禁止截屏与最近任务缩略图带走验证码 |
+| WebView | 只允许「https + 微博域 + 新浪护照域（`*.sina.com.cn` / `*.sina.cn`，登录链路的跨域分发必经 `passport.sina.cn`）」导航，其余一律拦截；`http` 的 302 升级为 https 后重载，不整跳丢弃；**子资源（图片 / 脚本 / XHR）同样只放行 https + 登录域**（`shouldInterceptRequest` 其余返回 403 空响应）；关闭 `file://`/`content://` 访问与混合内容。**会话入库后立即清空 WebView 的 Cookie 库**；登录页开启 `FLAG_SECURE`，禁止截屏与最近任务缩略图带走验证码 |
 | 面板明文提示 | 设置页面板地址为 `http://` 时显示风险提示（同步会把含 SUB 的 Cookie 明文 POST 到局域网），建议配置 https 反代 |
-| 本地凭据 | cookie 与账号密码、ALC 一样用 Android Keystore AES-256-GCM 封存（v0.11.0），别名分开（`wcm_secret_key_v1` / `wcm_credential_key_v1`）；升级首次启动一次性把存量明文改写成密文，回读校验不过则回滚；降级写明文会持久化标记并在首页提示，密钥恢复后启动时自动重封账号表 / ALC / 游客 cookie。面板同步令牌（`panel_token`）同样封存，历史明文读时兼容、写时改密文。游客 cookie（`wcm_guest`）同样走 `SecretBox` 封存，旧明文读时兼容、下次写盘自动改写 |
+| 本地凭据 | cookie 与账号密码、ALC 一样用 Android Keystore AES-256-GCM 封存，别名分开（`wcm_secret_key_v1` / `wcm_credential_key_v1`）；升级首次启动一次性把存量明文改写成密文，回读校验不过则回滚；降级写明文会持久化标记并在首页提示，密钥恢复后启动时自动重封账号表 / ALC / 游客 cookie。面板同步令牌（`panel_token`）同样封存，历史明文读时兼容、写时改密文。游客 cookie（`wcm_guest`）同样走 `SecretBox` 封存，旧明文读时兼容、下次写盘自动改写 |
 | 备份 | `allowBackup=false` + `dataExtractionRules` 全量排除，Cookie 不会被云备份带走 |
 | 局域网 | Android 17+ 保存局域网面板时申请 `ACCESS_LOCAL_NETWORK`，低版本无此概念直接跳过 |
 
@@ -382,13 +358,13 @@ sdk.dir=C\:\\Users\\<you>\\AppData\\Local\\Android\\Sdk
 git commit -am "chore(release): x.y.z"
 git push
 # 3. 打 tag 推上去，剩下的交给 CI
-git tag v0.11.0 && git push origin v0.11.0
+git tag vX.Y.Z && git push origin vX.Y.Z
 ```
 
 三个前置条件是硬校验，不满足直接失败，不会发出一个装不上的包：
 
-- tag `v0.11.0` 必须与 `versionName` 完全一致（`versionCode` 只进日志）；
-- `CHANGELOG.md` 必须有 `## [0.11.0]` 小节 —— 它就是发布说明的来源，发布标题取该版
+- tag `vX.Y.Z` 必须与 `versionName` 完全一致（`versionCode` 只进日志）；
+- `CHANGELOG.md` 必须有 `## [X.Y.Z]` 小节 —— 它就是发布说明的来源，发布标题取该版
   第一个 `###` 小节（「修复：/改进：/工程：」前缀会去掉）；
 - Secret `WCM_KEYSTORE_B64` / `WCM_KEYSTORE_PASSWORD` 必须已配置。
 
@@ -442,9 +418,9 @@ Kotlin 包名全部是 `com.wcm.checkin`（各模块的 Android `namespace`
 
 | 模块 | 放什么 |
 | --- | --- |
-| `:core` | 模型、端口接口（`Ports.kt` 5 个）、纯算法、微博客户端（`Weibo*Api` / `WeiboHttp` / `WebAjax` / `GuestSession`）、文件与媒体原语（`CrawlIndex` / `SafTreeStore` / `GifEncoder` / `LivePhotoConverter`）、字段级加密 `SecretBox`（游客 cookie 也要用，故从 :data 下沉）、`AppScope` |
-| `:data` | 需要 `Context` 的本地状态：`AccountStore`、`CrawlSettings`、`PanelSettings`、`TopicStore`、`CredentialVault`、`CrawlMarks`、`SafAccess`，以及 5 个端口适配器 `PortAdapters.kt` |
-| `:domain` | 服务编排：`CheckinService`、`AccountMaintenanceService`、`AutoRelogin`、`CrawlService`（单闸门）、`CrawlEngine`、`AlbumCrawler`、`TimelineCrawler`、`CrawlSaver`、`CrawlPlanner`、`CrawlProgress`、`PostAssets` |
+| `:core` | 模型、端口接口（`Ports.kt` 6 个，探活端口实现在 `:domain`）、纯算法、微博客户端（`Weibo*Api` / `WeiboHttp` / `WebAjax` / `GuestSession`）、文件与媒体原语（`CrawlIndex` / `SafTreeStore` / `GifEncoder` / `LivePhotoConverter`）、字段级加密 `SecretBox`、`AppScope` |
+| `:data` | 需要 `Context` 的本地状态：`AccountStore`、`CrawlSettings`、`PanelSettings`、`TopicStore`、`CredentialVault`、`CrawlMarks`、`SafAccess`、`EngageStore`（互动任务独立 prefs）、`AutomationSettings`、`CheckinHistoryStore`、`ConfigBackupStore`、`StorePrefs`，以及 5 个端口适配器 `PortAdapters.kt` |
+| `:domain` | 服务编排：`CheckinService`、`AccountMaintenanceService`、`AutoRelogin`、`CrawlService`（单闸门）、`CrawlEngine`、`AlbumCrawler`、`TimelineCrawler`、`CrawlSaver`、`CrawlPlanner`、`CrawlProgress`、`PostAssets`、`EngageService`、`EngageRunExecution` |
 | `:app` | Compose UI、Navigation 壳、`CheckInWorker`、`LoginWebViewActivity`、Hilt 组合根 `DomainModule` |
 | `:baselineprofile` | `com.android.test` 采集模块：启动 / 切 Tab 的 Macrobenchmark 用例，只产出 Baseline Profile |
 
@@ -456,9 +432,9 @@ Kotlin 包名全部是 `com.wcm.checkin`（各模块的 Android `namespace`
 ├── CHANGELOG.md             # 版本变更（发版时与 versionName 同步）
 ├── docs/                    # architecture / verification / design / research / review
 ├── tools/
-│   └── gen_preset_texts.py  # 把控评文案总表编译成 app/src/main/assets/preset_texts.json
+│   └── gen_preset_texts.py  # 把控评文案 CSV 编译成 app/src/main/assets/preset_texts.json（路径作参数或 WCM_PRESET_CSV）
 ├── .github/workflows/
-│   ├── build-apk.yml        # 日常 push：单测 + assembleDebug + 上传 APK 产物
+│   ├── build-apk.yml        # 日常 push：单测 + lint/detekt + debug APK 产物 + API34 模拟器仪器测试
 │   └── release-apk.yml      # 推 v* tag：签名 release APK + 自动发 GitHub Release
 ├── core/
 ├── data/
@@ -475,7 +451,7 @@ Kotlin 包名全部是 `com.wcm.checkin`（各模块的 Android `namespace`
         ├── release/generated/baselineProfiles/    # 采集产物（baseline-prof.txt / startup-prof.txt）
         ├── java/com/wcm/checkin/
         │   ├── WcmApp.kt / MainActivity.kt        # Hilt 入口 + NavHost 壳（5 Tab + 子 route）
-        │   ├── DomainModule.kt                    # 13 条 @Provides：端口适配器 + 8 个服务
+        │   ├── DomainModule.kt                    # 19 条 @Provides：端口适配器 + 各服务
         │   ├── HomeTab / HomeViewModel / Home*     # 首页（签到 / 同步 / 重登 / 超话清单 / 日志）
         │   ├── TopicTab / TopicScreen / TopicViewModel / TopicUi
         │   ├── GalleryTab / GalleryScreen / GalleryViewModel / GalleryUi
@@ -502,7 +478,9 @@ Kotlin 包名全部是 `com.wcm.checkin`（各模块的 Android `namespace`
 | 文档 | 内容 |
 | --- | --- |
 | [`docs/architecture.md`](docs/architecture.md) | **当前结构**：模块划分、依赖规则、状态与并发、DI、不变量、加新功能往哪放 |
+| [`docs/testing.md`](docs/testing.md) | **测试策略与覆盖率**：用例分布、两道覆盖率门禁口径、补测优先级 |
 | [`docs/verification.md`](docs/verification.md) | **验证记录**：基线指标、门禁结果、已跑的运行时验证、待执行的登录态 E2E 清单 |
+| [`docs/design/engage-task.md`](docs/design/engage-task.md) | 超话互动任务设计：模块落点、七阶段编排、文案库与节奏 |
 | [`docs/review/refactor-audit-2026-11-15.md`](docs/review/refactor-audit-2026-11-15.md) | 重构完成度审查：旧功能逐条对照、真实差异、升级兼容 checklist |
 | [`docs/design/ui-system-v3.0.md`](docs/design/ui-system-v3.0.md) | **当前 UI 规范**：刻度收窄、统一骨架、四类页面分型、落地状态与调整清单 |
 | [`docs/design/preview-v3.0.html`](docs/design/preview-v3.0.html) | v3.0 四类页面的可视化对照（浏览器打开） |

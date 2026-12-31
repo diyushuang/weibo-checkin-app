@@ -9,7 +9,7 @@
 
 **用例数量很漂亮，分布是失衡的。** 审查时 593 个用例几乎全压在纯函数上，而真正会写盘、
 会发写请求、会改账号表的编排服务长期零测试——不是因为"不重要"，而是因为
-**它们的依赖形态让 JVM 单测够不到**。2026-11-20 修复批次后 603 个用例、0.16.0 后 639 个、0.16.1 后 663 个、0.17.0 后 679 个（48 类）、0.18.0 后 728 个（59 类，含上线审查整改新增 25 例），编排层热点
+**它们的依赖形态让 JVM 单测够不到**。2026-11-20 修复批次后 603 个用例、0.16.0 后 639 个、0.16.1 后 663 个、0.17.0 后 679 个（48 类）、0.18.0 后 733 个（59 类；含上线审查整改新增 25 例与审查修复批次新增 5 例），编排层热点
 （`CheckinService` / `AutoRelogin` / `EngageService` 全链路）已按第 5 节思路补上；
 0.17.0 又补掉了 §5 的前三条（`CrawlSaver` 去重判定、`CrawlService` 单闸门、
 `AccountStore.verifySealedMigration`），**下一个目标是 `AlbumCrawler` / `TimelineCrawler` /
@@ -64,7 +64,7 @@ class CheckinService(
 | 行覆盖 | **4,861 / 18,231 ≈ 26.7%**（0.18.0 审查整改后实测） |
 | 分支覆盖 | 2,900 / 16,220 ≈ 17.9% |
 | 方法覆盖 | 1,247 / 4,184 ≈ 29.8% |
-| 单测 | **728 用例 / 59 类 / 0 失败 / 0 跳过**（0.18.0 审查整改后实测） |
+| 单测 | **733 用例 / 59 类 / 0 失败 / 0 跳过**（0.18.0 审查修复后实测） |
 | `:domain` 行覆盖 | **40.4%**（`coverageGate` 口径；底线 40%，目标 60%） |
 | 关键类聚合行覆盖 | **96.6%**（2,478 / 2,566；`coverageGate` 第二道门禁，底线 90%） |
 
@@ -79,7 +79,7 @@ class CheckinService(
 | `AutoRelogin` | 37 / 96 | 0.15.0 新增 9 个用例，覆盖总开关/账号开关/无凭证/ALC-only/退避/24h 上限/硬停/强制冷却 |
 | `ReloginPolicy` | 77 / 81 ≈ 95.1% | 纯策略函数，8 参签名捆包成 `Facts`+`State`（5 参）后用例同步迁移 |
 | `CrawlIndex` | 317 / 371 | 被 `CrawlPlanner`/`CrawlCursor` 的用例间接触达 |
-| `AccountStore` | 128 / 409 ≈ 31% | 纯序列化 + `verifySealedMigration` 迁移校验（4 例） |
+| `AccountStore` | 128 / 409 ≈ 31% | 纯序列化 + `verifySealedMigration` 迁移校验 + 明文/密文混合封存回归（`resealAccountCookies` / `hasPlaintextCookies`） |
 | `CrawlSaver` | 0 / 173（纯函数已覆盖） | L2/L1 判定 `preDownloadDecision`、L3 `isContentDuplicate` 由 `CrawlChainTest` 6 例覆盖；`savePost` / `saveLive` 仍依赖 SAF + 字节流，是剩余最大单点 |
 | `CrawlService` / `CrawlEngine` | CrawlService **51 / 62 ≈ 82%**；CrawlEngine 0 | `CrawlChainTest` 用 mockk 钉住单闸门：并发 `runAll` 返回 Busy、`runPicked` 与 `runAll` 共用同一把锁、结束后释放 |
 | `AlbumCrawler` / `TimelineCrawler` | **0 / 362** | 两条枚举链路；这三个类的 9~11 参函数在 detekt baseline 里，重构前先补测试 |

@@ -10,18 +10,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * 抓取单闸门：全应用同一时刻只允许一个抓取任务（增量 / 单条也算同一个）。
  *
- * 为什么必须有：首页签到后的自动抓图与图库页的手动抓取原本各跑各的，
+ * 为什么必须有：首页签到后的自动抓图与图库页的手动抓取可能并发，
  * 两个 [SafTreeStore] 各自缓存目录名快照，同时写同一目录会撞名产生
- * `xxx (1).jpg` 副本；旧版进度是全量覆盖写，后结束的一轮会把先结束的进度盖回去。
+ * `xxx (1).jpg` 副本，进度文件也会互相覆盖。
  *
  * 采用**非阻塞**闸门（`tryLock`）：拿不到锁立即返回 [RunResult.Busy]，
  * 绝不排队 —— 排两轮全量只会更慢，用户也会困惑。
  *
- * v0.9.0：
- * - [state] 从「在跑什么」升级成结构化 [CrawlProgress]（阶段 / 计数 / 进度），
- *   图片页订阅它就能画出进度条，不再只能靠读日志猜；
- * - 新增 [requestStop]：停止信号由闸门本身持有，**首页自动触发的抓取也能停**
- *   （旧版只取消当前页面的协程，自动抓取根本停不下来）。
+ * [state] 是结构化的 [CrawlProgress]（阶段 / 计数 / 进度），图片页订阅它画进度条；
+ * [requestStop] 的停止信号由闸门本身持有，**首页自动触发的抓取也能停**。
  */
 class CrawlService(
     /** 抓取设置（模式、目录）。 */
@@ -180,8 +177,8 @@ class CrawlService(
      * 事件 → 状态快照。事件在 IO 线程发，[MutableStateFlow] 的赋值本身是线程安全的；
      * 只在 Running 时累加，任务已收尾后迟到的 Post 事件不会再造出一个「假进行中」。
      *
-     * 抽成单点：勾选抓取（[runPicked]）与增量抓取（[guarded]）都必须能画出进度，
-     * 以前 runPicked 没有 emit，进度条恒为 0。
+     * 抽成单点：勾选抓取（[runPicked]）与增量抓取（[guarded]）都必须经过这里
+     * emit，进度条才会动。
      */
     private fun emit(event: CrawlEvent) {
         val current = _state.value

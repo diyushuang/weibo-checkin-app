@@ -11,8 +11,8 @@ class PostAssets(
     /**
      * 实际应落盘的文件数。
      *
-     * Live 项只存动图（gif/mov），**不再额外存配对静图** —— 那张 jpg 只是动图的封面帧，
-     * 存下来就是同一张图的两份（旧版 v0.4 的 bug）。所以一张配图恰好对应一个文件。
+     * Live 项只存动图（gif/mov），**不额外存配对静图** —— 那张 jpg 只是动图的封面帧，
+     * 存下来就是同一张图的两份。所以一张配图恰好对应一个文件。
      */
     val expectedFiles: Int get() = picIds.size + liveExtras.size
 }

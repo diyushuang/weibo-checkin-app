@@ -13,10 +13,10 @@
 
 | 模块 | 规模 | 职责一句话 |
 | --- | --- | --- |
-| `:core` | 51 文件 / 9,866 行 | 共享内核：模型、端口接口、纯算法、微博客户端、文件与媒体原语 |
-| `:data` | 13 文件 / 2,533 行 | 需要 `Context` 的本地状态：账号表、抓取设置、超话缓存、凭证库、端口适配器 |
-| `:domain` | 13 文件 / 4,375 行 | 服务编排：签到、保活、抓取、自动重登。只认端口，不认实现 |
-| `:app` | 71 文件 / 16,605 行 | Compose UI、Navigation 壳、WorkManager、Hilt 组合根 |
+| `:core` | 51 文件 / 10,111 行 | 共享内核：模型、端口接口、纯算法、微博客户端、文件与媒体原语 |
+| `:data` | 13 文件 / 2,705 行 | 需要 `Context` 的本地状态：账号表、抓取设置、超话缓存、凭证库、端口适配器 |
+| `:domain` | 13 文件 / 4,433 行 | 服务编排：签到、保活、抓取、自动重登。只认端口，不认实现 |
+| `:app` | 72 文件 / 16,912 行 | Compose UI、Navigation 壳、WorkManager、Hilt 组合根 |
 | `:baselineprofile` | 1 文件 | `com.android.test` 模块：启动 / 切 Tab 的 Baseline Profile 采集，不进 APK |
 
 ```
@@ -124,8 +124,8 @@
 
 ### 3.1 导航
 
-`MainActivity` 用 Navigation Compose + `NavigationBar`，14 条 route 注册（15 个 route 常量，
-`engage_texts/{kind}` 与 `engage_task/{action}` 带路径参数）：
+`MainActivity` 用 Navigation Compose + `NavigationBar`，14 条 route 注册
+（`engage_texts/{kind}` 与 `engage_task/{action}` 带路径参数）：
 
 ```
 home ─┐
@@ -151,7 +151,7 @@ ViewModel。只有一个 Activity，只有登录页例外。
 | 超话快照 | `HomeViewModel.topicStates: StateFlow<Map<String, TopicState>>`，IO 写、主线程读，避免遍历时并发扩容 |
 | 抓取闸门 | `CrawlService` 单实例 + companion 里的 `GATE` / `STOP`，即使误配两个实例也不会出现两个闸门 |
 | 账号表并发 | `AccountStore` 的读改写在 `LOCK` 内；抓取设置由 `CrawlSettings.LOCK` 保护 |
-| 可测性 | 纯函数（`CrawlPlanner` / `CrawlCursor` / `CrawlProgress.reduce` / `AssetName` / `ReloginPolicy` / `CookieLife`）保持 JVM 可测，是 703 个 JVM 单测的主体；编排服务（`CheckinService` / `AutoRelogin` / `EngageService` 全链路）已补上特征测试，可测性靠**不带 Context 的窄端口**（见 [`testing.md`](testing.md)）；0.18.0 起 `:domain` 行覆盖率有 38% 底线门禁（`:app:coverageGate`） |
+| 可测性 | 纯函数（`CrawlPlanner` / `CrawlCursor` / `CrawlProgress.reduce` / `AssetName` / `ReloginPolicy` / `CookieLife`）保持 JVM 可测，是 733 个 JVM 单测的主体；编排服务（`CheckinService` / `AutoRelogin` / `EngageService` 全链路）已补上特征测试，可测性靠**不带 Context 的窄端口**（见 [`testing.md`](testing.md)）；`:domain` 行覆盖率有 40% 底线门禁（`:app:coverageGate`） |
 
 ### 3.3 依赖注入
 
@@ -162,8 +162,8 @@ manifest 关闭 WorkManager 默认初始化，避免自定义 `HiltWorkerFactory
 | --- | --- |
 | Application | `@HiltAndroidApp` |
 | `CheckInWorker` / `EngageWorker` | `@HiltWorker` + `@AssistedInject` |
-| 10 个 ViewModel | `@HiltViewModel` |
-| 服务与端口 | `DomainModule` 的 20 条 `@Provides`，全部 `@Singleton` |
+| 11 个 ViewModel | `@HiltViewModel` |
+| 服务与端口 | `DomainModule` 的 19 条 `@Provides`，全部 `@Singleton` |
 
 `:domain` **刻意不引入 Hilt**：它只有构造函数注入，装配集中在 `:app` 的 `DomainModule`。
 好处是 `:domain` 不依赖 DI 框架，将来抽 `:feature` 或换框架不用动业务代码。

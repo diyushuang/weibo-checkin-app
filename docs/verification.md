@@ -8,9 +8,9 @@
 
 | 项 | 数值 |
 | --- | --- |
-| JVM 单测 | **728 个（59 个测试类），0 失败 / 0 跳过** |
+| JVM 单测 | **733 个（59 个测试类），0 失败 / 0 跳过** |
 | 覆盖率（JaCoCo，行） | **4,861 / 18,231 ≈ 26.7%**（0.18.0 审查整改后实测；`:domain` 行覆盖 40.4%，关键类聚合 96.6%；`coverageGate` 底线 40% / 90%，明细见 [`testing.md`](testing.md)） |
-| 仪器测试 | 7 个（需要设备/模拟器，CI 未接入 emulator） |
+| 仪器测试 | 7 个（API 34 模拟器；CI `build-apk.yml` 的 `instrumented` 任务已接入并通过） |
 | lint | 四个模块 `lintDebug` 均 0 errors / 0 warnings（`NewApi` 为硬错误；0.17.0 起 CI 也跑 lint，`app` 关闭 test sources 分析以规避 AGP 8.13 + Kotlin 2.2 的 lint Analysis API 异常） |
 | detekt | 四模块 0 违规（`:core`/`:data`/`:domain` + `:app`；三条结构化规则，存量分别圈进 `baseline.xml` 与 `baseline-app.xml`，见 `core/config/detekt/`） |
 | Kotlin 编译告警 | 0（`-Pkotlin.compiler.execution.strategy=in-process`） |
@@ -31,14 +31,14 @@ BUILD SUCCESSFUL
 
 | 任务 | 结果 |
 | --- | --- |
-| `:app:testDebugUnitTest` | 728 用例 / 59 类 / 0 失败 / 0 跳过（含审查整改新增 `WeiboHttpRedirectTest` / `ConfigBackupStoreTest` / `CheckinHistoryStoreTest` / `PanelApiRequestTest` / `CrashRecorderTest` 与回归用例 25 例） |
+| `:app:testDebugUnitTest` | 733 用例 / 59 类 / 0 失败 / 0 跳过（含审查整改新增 `WeiboHttpRedirectTest` / `ConfigBackupStoreTest` / `CheckinHistoryStoreTest` / `PanelApiRequestTest` / `CrashRecorderTest` 与回归用例 25 例，审查修复批次再新增 5 例：明文 cookie 混合封存 / 同源重定向 Cookie 轮换 / 跨 origin 凭据剔除 / 崩溃脱敏扩展） |
 | `lintDebug`（app / core / data / domain，**含测试源码**） | 四模块均通过，0 errors / 0 warnings（0.18.0 审查整改起重新纳入测试源码分析） |
 | `detekt`（core / data / domain / app） | 四模块均 0 违规（存量在 `baseline.xml` / `baseline-app.xml`） |
 | `:app:assembleDebug` / `:app:assembleRelease` | 成功；release 4.53 MB（4,746,769 字节），APK 内含 `assets/dexopt/baseline.prof` |
 | `:app:jacocoTestReport` | 行覆盖 26.7%（4,861 / 18,231）；`:domain` 行覆盖 40.4%；关键类聚合 96.6% |
 | `:app:coverageGate` | 通过（`:domain` 40.4% ≥ 40%；关键类 96.6% ≥ 90%） |
 | `:app:generateReleaseBaselineProfile` | 在 Android 14（API 34）模拟器上采集成功：`baseline-prof.txt` 24,927 条规则、`startup-prof.txt` 22,277 条 |
-| CI 仪器测试 | `build-apk.yml` 新增 `instrumented` 任务（API 34 模拟器跑 `connectedDebugAndroidTest`）；本地未复跑模拟器，待首次 CI 验证 |
+| CI 仪器测试 | `build-apk.yml` 的 `instrumented` 任务（API 34 模拟器跑 `connectedDebugAndroidTest`）已通过：本地模拟器复现出设置页冒烟的 2 处用例问题（页面超一屏 / 软键盘遮挡保存按钮）并修复，7 例全部通过 |
 
 产物核验（`app/build/outputs/mapping/release/mapping.txt`）：
 
