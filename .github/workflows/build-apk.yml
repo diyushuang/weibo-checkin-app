@@ -35,6 +35,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # 产物按版本命名（wcm-checkin-<版本>-debug），Actions 里一眼能看出是哪个版本；
+      # 真正长期分发以 Releases 的版本化 APK 为准，这里 14 天自动过期防堆积。
+      - name: Resolve version for artifact naming
+        run: |
+          set -euo pipefail
+          NAME=$(sed -n 's/^ *versionName *= *"\(.*\)"/\1/p' app/build.gradle.kts | head -1)
+          if [ -z "${NAME}" ]; then
+            echo "::error::没能从 app/build.gradle.kts 解析出 versionName。"
+            exit 1
+          fi
+          echo "WCM_VERSION=${NAME}" >> "$GITHUB_ENV"
+
       - name: Decode signing keystore
         env:
           WCM_KEYSTORE_B64: ${{ secrets.WCM_KEYSTORE_B64 }}
@@ -144,9 +156,10 @@ jobs:
         # v6 起默认 Node 24 运行时（v4/v5 仍 Node 20，触发弃用警告）
         uses: actions/upload-artifact@v7
         with:
-          name: wcm-app-debug
+          name: wcm-checkin-${{ env.WCM_VERSION }}-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14
 
   # 仪器测试（模拟器冒烟）：3 个类 / 7 例，验证冷启动、四 Tab、无账号签到提示与超话筛选。
   # 此前只在本地手动跑；Compose UI / 导航壳 / Activity 生命周期的改动没有自动化兜底。
