@@ -1,5 +1,7 @@
 package com.wcm.checkin
 
+import android.content.Context
+import android.view.inputmethod.InputMethodManager
 import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -35,9 +37,15 @@ class AppSmokeTest {
         device.wait(Until.hasObject(By.text("面板同步")), 10_000)
         assertNotNull(device.findObject(By.text("面板同步")))
         assertNotNull(device.findObject(By.text("行为")))
-        // 「关于」在首屏下方，滚动后再断言，同时验证页面可滚动
-        device.swipe(540, 1800, 540, 800, 20)
-        device.wait(Until.hasObject(By.text("关于")), 5_000)
+        // 「关于」在页面底部：设置页新增了定时签到与数据备份区块，内容超过一屏，
+        // 需要循环上滑直到出现，不能假设一次 swipe 就能滑到底。
+        var tries = 0
+        while (!device.hasObject(By.text("关于")) && tries < 5) {
+            device.swipe(540, 1800, 540, 700, 20)
+            device.waitForIdle()
+            device.wait(Until.hasObject(By.text("关于")), 1_500)
+            tries++
+        }
         assertNotNull(device.findObject(By.text("关于")))
     }
 
@@ -74,7 +82,16 @@ class AppSmokeTest {
         device.wait(Until.hasObject(By.text("保存")), 10_000)
         val field = device.findObject(By.clazz("android.widget.EditText"))
         assertNotNull(field)
+        field.click()
+        device.waitForIdle()
         field.text = "http://example.com"
+        device.waitForIdle()
+        // 收起软键盘：adjustResize 下键盘可能把「保存」顶到不可点击的位置，
+        // 直接按坐标点击会落空，导致校验文案根本不出现。
+        activityRule.scenario.onActivity { activity ->
+            val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(activity.window.decorView.windowToken, 0)
+        }
         device.waitForIdle()
         device.wait(Until.hasObject(By.text("保存")), 5_000)
         val save = device.findObject(By.text("保存"))
