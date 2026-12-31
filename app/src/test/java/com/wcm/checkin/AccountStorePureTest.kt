@@ -331,4 +331,42 @@ class AccountStorePureTest {
         org.junit.Assert.assertFalse(AccountStore.hasPlaintextCookies(sealed))
         org.junit.Assert.assertFalse(AccountStore.hasPlaintextCookies("[]"))
     }
+
+    @Test
+    fun resealAccountCookies_preservesUnreadableSealedRowAndOtherFields() {
+        // 一条明文 + 一条解不开的坏密文：只应改明文那条，坏密文行逐字节保留。
+        // 旧实现反序列化时把坏密文读成空串再写回，verifySealedMigration 会判定整表校验失败，
+        // 导致明文永远无法重封。
+        val raw = """[{"uid":"1001","name":"明文账号","cookie":"SUB=plain","lastResult":"保留"},{"uid":"1002","name":"坏密文账号","cookie":"v1:broken:bad","dead":true}]"""
+
+        val out = AccountStore.resealAccountCookies(raw) { "v1:sealed:$it" }
+        assertTrue(out != null)
+
+        val arr = org.json.JSONArray(out)
+        assertEquals("v1:sealed:SUB=plain", arr.getJSONObject(0).getString("cookie"))
+        assertEquals("保留", arr.getJSONObject(0).getString("lastResult"))
+        assertEquals("v1:broken:bad", arr.getJSONObject(1).getString("cookie"))
+        assertTrue(arr.getJSONObject(1).getBoolean("dead"))
+
+        val ok = AccountStore.verifySealedMigration(
+            before = mapOf("1001" to "SUB=plain", "1002" to "v1:broken:bad"),
+            after = mapOf(
+                "1001" to arr.getJSONObject(0).getString("cookie"),
+                "1002" to arr.getJSONObject(1).getString("cookie"),
+            ),
+            needsSeal = SecretBox::needsSeal,
+            isSealed = SecretBox::isSealed,
+            open = { tok -> if (tok == "v1:sealed:SUB=plain") "SUB=plain" else null },
+        )
+        assertTrue("明文行已封存、坏密文行原样保留时迁移校验必须通过", ok)
+    }
+
+    @Test
+    fun resealAccountCookies_leavesAlreadySealedRowsByteIdentical_andRejectsBadJson() {
+        val raw = """[{"uid":"1001","cookie":"v1:iv:body"},{"uid":"1002","cookie":""}]"""
+        val out = AccountStore.resealAccountCookies(raw) { error("已封存的行不应再调用 seal") }
+        assertEquals("v1:iv:body", org.json.JSONArray(out).getJSONObject(0).getString("cookie"))
+        assertEquals("", org.json.JSONArray(out).getJSONObject(1).getString("cookie"))
+        org.junit.Assert.assertNull(AccountStore.resealAccountCookies("not-json") { it })
+    }
 }

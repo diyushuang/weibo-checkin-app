@@ -1,6 +1,6 @@
 # 生产级就绪评估报告（2026-12-31）
 
-> 评估对象：`wcm-checkin`（com.wcm.checkin），工作区 `本地仓库`
+> 评估对象：`wcm-checkin`（com.wcm.checkin），工作区 本地仓库
 > 评估基线：工作区当前内容（`versionName = 0.18.0` / `versionCode = 50`），HEAD = `e3f7d45`（0.16.1）
 > 评估方法：静态代码审查 + 构建产物/测试报告/混淆映射核验 + 配置与清单核对；未在真机/模拟器上复跑运行时用例（本次环境不具备）。
 > 证据口径：所有"实测"数字来自 `app/build/test-results/`、`app/build/reports/jacoco/jacocoTestReport.xml`、`app/build/outputs/mapping/release/mapping.txt` 与 `git` 状态。

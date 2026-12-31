@@ -19,7 +19,11 @@
 这里算出来的 kind 只用于打印统计，用于生成完立刻能核对分流数对不对。
 
 用法：
-    python tools/gen_preset_texts.py [CSV路径]
+    python tools/gen_preset_texts.py <CSV路径>
+    或设置环境变量 WCM_PRESET_CSV 指向源 CSV。
+
+说明：源 CSV 不随仓库分发，请通过命令行参数或 WCM_PRESET_CSV 传入，
+不在脚本里写死任何本机绝对路径。
 """
 import csv
 import json
@@ -31,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 OUT = os.path.join(ROOT, "app", "src", "main", "assets", "preset_texts.json")
 
-DEFAULT_CSV = r"preset_texts_source.csv"
+DEFAULT_CSV = os.environ.get("WCM_PRESET_CSV", "")
 
 COMMENT_LIMIT = 140
 POST_CATEGORIES = {"日常水帖/养号文案"}
@@ -50,6 +54,9 @@ def kind_of(body: str, category: str) -> str:
 
 def main() -> int:
     src = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_CSV
+    if not src:
+        print("请传入源 CSV 路径，或设置环境变量 WCM_PRESET_CSV。", file=sys.stderr)
+        return 1
     if not os.path.exists(src):
         print("找不到源文件：%s" % src, file=sys.stderr)
         return 1

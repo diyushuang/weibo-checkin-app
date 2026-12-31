@@ -60,7 +60,8 @@ object CrashRecorder {
      */
     internal fun scrub(text: String): String {
         val pattern = Regex(
-            "(SUB|SUBP|SCF|ALF|SSOLoginState|XSRF-TOKEN|X-Panel-Token|alc)=([^;\\s&\"']+)",
+            "(SUB|SUBP|SCF|ALF|SSOLoginState|XSRF-TOKEN|X-Panel-Token|" +
+                "access_token|refresh_token|password|passwd|pwd|token|ticket|alc)=([^;\\s&\"']+)",
             RegexOption.IGNORE_CASE,
         )
         return pattern.replace(text) { m -> "${m.groupValues[1]}=***" }

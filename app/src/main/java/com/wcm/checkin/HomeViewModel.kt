@@ -688,6 +688,8 @@ class HomeViewModel @Inject constructor(
                     updateCookieAndName(acc.uid, verify.cookie)
                     val topics = try {
                         WeiboTopicApi.listTopics(verify.cookie)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         setTopicState(
                             acc.uid,
@@ -947,6 +949,8 @@ class HomeViewModel @Inject constructor(
                     render()
                     presentTopics(uid, verify.st, topics)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 log("  ✗ 超话查询失败：${e.message}")
             } finally {

@@ -146,5 +146,48 @@ class WeiboHttpRedirectTest {
         WeiboHttp.execute(server.client, request("https://m.weibo.cn/start"), session).use { assertEquals(200, it.code) }
         assertEquals("rotated", session.value("SUB"))
         assertEquals("p", session.value("SUBP"))
+        assertEquals(
+            "同源跳转的下一跳必须带上 302 轮换后的 Cookie",
+            "SUB=rotated; SUBP=p",
+            server.seen[1].header("Cookie"),
+        )
+    }
+
+    @Test
+    fun sameHostRedirect_removesCookieWhenSetCookieDeletesIt() {
+        val server = FakeServer { req ->
+            if (req.url.encodedPath == "/start") {
+                Response.Builder()
+                    .request(req).protocol(Protocol.HTTP_1_1).code(302).message("fake")
+                    .header("Location", "/next")
+                    .header("Set-Cookie", "SUB=deleted; Max-Age=0; Path=/")
+                    .body("".toResponseBody("text/plain".toMediaType()))
+                    .build()
+            } else {
+                response(req, 200, body = "ok")
+            }
+        }
+        val session = WeiboHttp.WeiboSession.of("SUB=old; SUBP=p")
+        WeiboHttp.execute(server.client, request("https://m.weibo.cn/start"), session).use { assertEquals(200, it.code) }
+        assertEquals("SUB 被删除后下一跳不能再携带旧 Cookie", "SUBP=p", server.seen[1].header("Cookie"))
+    }
+
+    @Test
+    fun crossHostRedirect_stripsXsrfAndAuthorizationHeaders() {
+        val server = FakeServer { req ->
+            if (req.url.host == "m.weibo.cn") response(req, 302, "https://weibo.com/landing")
+            else response(req, 200, body = "ok")
+        }
+        val req = Request.Builder()
+            .url("https://m.weibo.cn/start")
+            .header("Cookie", "SUB=secret")
+            .header("X-XSRF-TOKEN", "xsrf-secret")
+            .header("Authorization", "Bearer secret")
+            .build()
+        WeiboHttp.execute(server.client, req).use { assertEquals(200, it.code) }
+        assertEquals(2, server.seen.size)
+        assertNull("跨 origin 必须移除 Cookie", server.seen[1].header("Cookie"))
+        assertNull("跨 origin 必须移除 X-XSRF-TOKEN", server.seen[1].header("X-XSRF-TOKEN"))
+        assertNull("跨 origin 必须移除 Authorization", server.seen[1].header("Authorization"))
     }
 }

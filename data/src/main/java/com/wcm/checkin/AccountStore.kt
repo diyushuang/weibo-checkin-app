@@ -103,8 +103,10 @@ object AccountStore {
      * 都是纯暴露面，而重写只是一次 JSON 序列化 + N 次 AES 加密（N ≤ 账号数），
      * 冷启动多花不到 10ms。代价是**写失败会连累整表**，所以：
      *
-     * - 只在 `sealed_v1` 标记未置位时跑；
+     * - 从未封存过、曾降级写过明文、或表里仍存在明文行时都会跑；
      * - 任何一条加密失败（[SecretBox.seal] 抛异常）就整体放弃，保持原文件不动；
+     * - **只改仍是明文的 cookie 字段**：密文行（包括解不开的坏密文）原样保留，
+     *   不会被重新序列化/解成空串，也不会阻塞其它明文行的迁移；
      * - **先校验再落盘**：把重写结果解析回来逐行比对（原本是明文的行必须变成可解密的密文、
      *   原本解不开的行必须原样保留），全部通过才写入，避免"写进去才发现坏了"。
      *
@@ -112,30 +114,32 @@ object AccountStore {
      */
     fun migrateToSealed(ctx: Context): Boolean = synchronized(LOCK) {
         val p = prefs(ctx)
-        // 不能只看一次性标记：sealOrPlain 失败会把明文写回磁盘并置 SecretHealth，
-        // 此时 cookie_sealed_v1 仍是 true —— 只看标记的话密钥恢复后也永远不会重封，
-        // 明文 cookie 就永久留在盘上。降级过就再跑一遍全量封存。
-        if (!needsSealMigration(SafePrefs.bool(p, KEY_SEALED, false), SecretHealth.isDegraded(ctx))) {
-            return false
-        }
         val raw = SafePrefs.string(p, KEY_ACCOUNTS, "[]")
-
         // 逐行看原始 cookie 串：只迁移"还是明文"的行；已经解不开的密文行不动，
         // 否则会拿空串覆盖掉一条本来还有救的记录。
         val before = rawCookies(raw)
-        if (before.isEmpty() || before.none { SecretBox.needsSeal(it.value) }) {
+        val hasPlaintext = before.values.any { SecretBox.needsSeal(it) }
+        // 不能只看一次性标记：sealOrPlain 失败会把明文写回磁盘，此时 cookie_sealed_v1
+        // 可能仍是 true；另外标记丢失 / 旧数据也可能残留明文。只要表里还有明文就必须重封。
+        val markerSaysDone = SafePrefs.bool(p, KEY_SEALED, false)
+        if (!hasPlaintext &&
+            !needsSealMigration(markerSaysDone, SecretHealth.isDegraded(ctx))
+        ) {
+            return false
+        }
+        if (before.isEmpty() || !hasPlaintext) {
             // 空表 / 已全部加密：置位，省掉以后每次启动的重复解析
             p.edit { putBoolean(KEY_SEALED, true) }
             return false
         }
 
-        val accounts = deserializeAccounts(raw) { SecretBox.openOrNull(it) ?: "" }
         val sealed = try {
-            serializeAccounts(accounts) { SecretBox.seal(it) }
+            // 只替换明文 cookie，保留原始 JSON 里的其它字段与坏密文行（不整表反序列化再重写）
+            resealAccountCookies(raw, SecretBox::seal)
         } catch (e: Exception) {
             // 加密不可用（极少数 ROM）：保持明文，下次启动再试，但不阻塞使用
             return false
-        }
+        } ?: return false
 
         val after = rawCookies(sealed)
         val ok = verifySealedMigration(
@@ -179,6 +183,33 @@ object AccountStore {
         hasPlaintextCookies(SafePrefs.string(prefs(ctx), KEY_ACCOUNTS, "[]"))
     } catch (e: Exception) {
         false
+    }
+
+    /**
+     * 只把账号表 JSON 里仍是明文的 cookie 字段封存，其余内容原样保留（纯函数，JVM 单测覆盖）。
+     *
+     * 为什么不走「反序列化 → 序列化」：解不开的坏密文会被读成空串，重写时也就变成了空串，
+     * 随后 [verifySealedMigration] 判定「原本密文行被改动」而使整次迁移永远失败——
+     * 一条坏记录就会把其它明文 cookie 一起拖住，明文永久残留在盘上。这里直接改原对象，
+     * 密文行与非 cookie 字段一个字节都不动。
+     *
+     * @param seal 加密函数；抛异常由调用方处理
+     * @return 新的 JSON 文本；原 JSON 结构非法时返回 null
+     */
+    fun resealAccountCookies(rawJson: String, seal: (String) -> String): String? {
+        val arr = try {
+            JSONArray(rawJson)
+        } catch (e: Exception) {
+            return null
+        }
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val cookie = o.optString("cookie", "")
+            if (SecretBox.needsSeal(cookie)) {
+                o.put("cookie", seal(cookie))
+            }
+        }
+        return arr.toString()
     }
 
     /**

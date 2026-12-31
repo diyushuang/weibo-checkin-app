@@ -131,8 +131,8 @@ JAVA_HOME=$JDK17_HOME ./gradlew detekt
   Compose 屏幕的长参数表）圈进 `core/config/detekt/baseline-app.xml`。
 
 - **用 JaCoCo，不用 Kover**：Kover 0.8.x 的 JVM agent 会把 `-javaagent` 里的
-  settings 路径按平台编码写进参数，仓库路径含中文（`<中文路径>\...`）时被改写成
-  `E:\???\...`，`testDebugUnitTest` 直接起不来。JaCoCo 只传 destfile，不受影响。
+  settings 路径按平台编码写进参数，仓库路径含中文时会被改写成乱码路径，
+  `testDebugUnitTest` 直接起不来。JaCoCo 只传 destfile，不受影响。
 - **mockk 用于两类单测拿不到的东西**：一个 `Context` 实例、以及把 `WeiboXxx` 这类
   `object` 换成假响应（`mockkObject`）。它只出现在 `testImplementation`，不进 APK。
 - 覆盖率**已接入 CI 底线**：`:app:coverageGate` 解析 `jacocoTestReport.xml`，要求 `:domain`

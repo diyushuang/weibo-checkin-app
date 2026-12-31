@@ -83,7 +83,9 @@ object WeiboHttp {
      * 发请求并手动跟随重定向：每一跳都必须重新通过 [weiboUrl]（https + 微博域名白名单）。
      *
      * - 目标不在白名单 / 非 https：抛 [WeiboException]，不发出这一跳；
-     * - 跨 host 跳转：移除 `Cookie` 头（登录墙跳 `passport.*` 不需要带凭据）；
+     * - 跨 origin（scheme / host / port 任一变化）跳转：移除 `Cookie`、`X-XSRF-TOKEN`、
+     *   `Authorization`（登录墙跳 `passport.*` 不需要带凭据；CSRF token 同样来自 Cookie）；
+     * - 同 origin 跳转且带 [session]：把上一跳 Set-Cookie 吸收后的最新 Cookie 写进下一跳请求头；
      * - 301/302/303 对 POST 按浏览器语义改为 GET 并丢弃请求体；
      * - 每一跳的响应都会并入 [session] 的 Set-Cookie（若有）。
      *
@@ -123,8 +125,18 @@ object WeiboHttp {
             val nextUrl = safe.toHttpUrlOrNull()
                 ?: throw WeiboException("重定向地址非法（HTTP $code）", httpCode = code)
             val builder = req.newBuilder().url(nextUrl)
-            if (!req.url.host.equals(nextUrl.host, ignoreCase = true)) {
+            val sameOrigin = req.url.scheme == nextUrl.scheme &&
+                req.url.host.equals(nextUrl.host, ignoreCase = true) &&
+                req.url.port == nextUrl.port
+            if (!sameOrigin) {
                 builder.removeHeader("Cookie")
+                builder.removeHeader("X-XSRF-TOKEN")
+                builder.removeHeader("Authorization")
+            } else if (session != null) {
+                // 上一跳 Set-Cookie 已并入 session：同源跳转必须用最新 Cookie 发下一跳，
+                // 否则 302 里轮换/删除的登录凭据要到再下一次请求才生效（或永远丢掉）。
+                val cookie = session.cookie
+                if (cookie.isEmpty()) builder.removeHeader("Cookie") else builder.header("Cookie", cookie)
             }
             if (req.method == "POST" && (code == 301 || code == 302 || code == 303)) {
                 builder.get().removeHeader("Content-Type")

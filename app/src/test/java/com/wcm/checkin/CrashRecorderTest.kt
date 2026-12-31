@@ -25,6 +25,21 @@ class CrashRecorderTest {
     }
 
     @Test
+    fun scrub_masksPasswordTokenAndTicketAssignments() {
+        val raw = "java.io.IOException: login failed password=hunter2&access_token=at-secret; " +
+            "ticket=tk-secret; token=plain-token"
+
+        val out = CrashRecorder.scrub(raw)
+
+        assertFalse(out.contains("hunter2"))
+        assertFalse(out.contains("at-secret"))
+        assertFalse(out.contains("tk-secret"))
+        assertFalse(out.contains("plain-token"))
+        assertTrue(out.contains("password=***"))
+        assertTrue(out.contains("ticket=***"))
+    }
+
+    @Test
     fun scrub_keepsOrdinaryStackText() {
         val raw = "java.lang.IllegalStateException: boom\n\tat com.wcm.checkin.Foo.bar(Foo.kt:12)"
         val out = CrashRecorder.scrub(raw)

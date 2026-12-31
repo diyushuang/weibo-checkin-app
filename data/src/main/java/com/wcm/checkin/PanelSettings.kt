@@ -1,6 +1,7 @@
 package com.wcm.checkin
 
 import android.content.Context
+import android.util.Log
 import androidx.core.content.edit
 
 /** 面板地址/令牌与「打开 App 自动签到」开关。 */
@@ -34,8 +35,9 @@ object PanelSettings {
         if (raw.isEmpty()) return ""
         if (cachedTokenRaw == raw) return cachedToken
         val plain = SecretBox.openOrNull(raw) ?: ""
-        cachedTokenRaw = raw
+        // 先发布明文再发布与之对应的原始串：反过来会出现「新 raw + 旧 token」的短暂错配。
         cachedToken = plain
+        cachedTokenRaw = raw
         return plain
     }
 
@@ -46,8 +48,32 @@ object PanelSettings {
             putString(KEY_PANEL_URL, url.trim())
             putString(KEY_PANEL_TOKEN, storedToken)
         }
-        cachedTokenRaw = storedToken
         cachedToken = plainToken
+        cachedTokenRaw = storedToken
+    }
+
+    /**
+     * 把旧版本留下的明文面板令牌改写成 Keystore 密文（启动时由 app 层的 WcmApp 调用）。
+     *
+     * 0.16.x 及更早版本把令牌明文存在 `wcm` 里；读取路径 [SecretBox.open] 兼容明文，
+     * 但若用户不再点「保存」，明文会一直留在磁盘上。这里在启动迁移阶段主动封存。
+     *
+     * @return true = 没有明文或改写成功；false = 仍有明文（下次启动再试）
+     */
+    fun resealIfNeeded(ctx: Context): Boolean = try {
+        val raw = SafePrefs.string(StorePrefs.get(ctx), KEY_PANEL_TOKEN)
+        if (!SecretBox.needsSeal(raw)) {
+            true
+        } else {
+            val sealed = SecretBox.seal(raw)
+            StorePrefs.get(ctx).edit { putString(KEY_PANEL_TOKEN, sealed) }
+            cachedToken = raw
+            cachedTokenRaw = sealed
+            true
+        }
+    } catch (e: Exception) {
+        Log.w("PanelSettings", "面板令牌重封失败：${e.javaClass.simpleName}")
+        false
     }
 
     fun autoOnOpen(ctx: Context): Boolean =

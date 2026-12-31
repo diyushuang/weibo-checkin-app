@@ -41,15 +41,17 @@ class WcmApp : Application(), Configuration.Provider {
         // 逐账号做 Keystore 解密。和 TopicStore 的 warm 同一思路。
         AppScope.launch {
             AccountStore.migrateToSealed(this@WcmApp)
-            // 降级恢复：账号表之外，ALC 票据（wcm_credentials）与游客 cookie（wcm_guest）
-            // 也可能被 sealOrPlain 降级成明文。三处都封好之后才清掉「本机加密不可用」标记；
+            // 凭据封存兜底：账号表之外，ALC 票据（wcm_credentials）、游客 cookie（wcm_guest）
+            // 与面板令牌（wcm）在旧版本里可能是明文，也可能在 sealOrPlain 降级时被写成明文。
+            // 三处都重封一遍（没有明文时是空操作），全部成功才清掉「本机加密不可用」标记；
             // 任一处仍失败就保留提示，下次启动再试。
-            if (SecretHealth.isDegraded(this@WcmApp)) {
-                val alcOk = runCatching { AlcVault.resealIfNeeded(this@WcmApp) }.getOrDefault(false)
-                val guestOk = runCatching { GuestSession.resealIfNeeded(this@WcmApp) }.getOrDefault(false)
-                if (alcOk && guestOk && !AccountStore.hasPlaintextCookies(this@WcmApp)) {
-                    SecretHealth.clear(this@WcmApp)
-                }
+            val alcOk = runCatching { AlcVault.resealIfNeeded(this@WcmApp) }.getOrDefault(false)
+            val guestOk = runCatching { GuestSession.resealIfNeeded(this@WcmApp) }.getOrDefault(false)
+            val panelOk = runCatching { PanelSettings.resealIfNeeded(this@WcmApp) }.getOrDefault(false)
+            if (SecretHealth.isDegraded(this@WcmApp) && alcOk && guestOk && panelOk &&
+                !AccountStore.hasPlaintextCookies(this@WcmApp)
+            ) {
+                SecretHealth.clear(this@WcmApp)
             }
             AccountStore.load(this@WcmApp)
         }

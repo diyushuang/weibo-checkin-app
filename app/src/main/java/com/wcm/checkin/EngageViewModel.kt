@@ -233,7 +233,7 @@ class EngageViewModel @Inject constructor(
                 if (acc == null || acc.cookie.isEmpty()) {
                     emptyList()
                 } else {
-                    runCatching {
+                    try {
                         WeiboTopicApi.listTopics(acc.cookie).map {
                             // 必须存完整 containerid：写接口的 topic_id 与帖子流的 flowId
                             // 都要 `100808…`，而 extractTopicId 返回的是去掉前缀的 hash。
@@ -243,7 +243,11 @@ class EngageViewModel @Inject constructor(
                                 level = it.level,
                             )
                         }
-                    }.getOrDefault(emptyList())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        emptyList()
+                    }
                 }
             }
             _state.update { it.copy(topicsLoading = false, topics = topics) }

@@ -35,7 +35,8 @@ val localProps = Properties().apply {
         ?.inputStream()?.use { load(it) }
 }
 val wcmStorePassword: String? = System.getenv("WCM_KEYSTORE_PASSWORD")
-    ?: localProps.getProperty("wcm.keystore.password")
+    ?.takeIf { it.isNotBlank() }
+    ?: localProps.getProperty("wcm.keystore.password")?.takeIf { it.isNotBlank() }
     ?: if (wcmKeystore != null) {
         throw GradleException(
             "检测到 app/keystore/wcm-release.p12 但未配置签名口令：请在 local.properties 写 " +
